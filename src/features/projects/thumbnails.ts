@@ -11,6 +11,7 @@ import { useUI } from '@/core/store/uiStore';
 import { platform } from '@/platform';
 import { usePlayback } from '@/features/animation/playbackStore';
 import { bytesToDataUrl } from './kinemaFile';
+import { cropFilter } from './snapshotFilter';
 
 const fontCssCache = new Map<string, Promise<string>>();
 
@@ -91,6 +92,7 @@ export async function captureElement(el: HTMLElement, opts: CaptureOptions): Pro
       fontEmbedCSS: fontCss,
       cacheBust: false,
       skipAutoScale: true,
+      filter: opts.aspect ? cropFilter(el, Math.round(w / opts.aspect)) : undefined,
       style,
     });
   } catch (err) {
@@ -132,6 +134,8 @@ export async function captureNodeSnapshot(nodeId: string): Promise<string | null
 // ─── Project thumbnail scheduling ───────────────────────────────────────────
 
 const MIN_INTERVAL = 30_000;
+/** the document must be untouched this long before a background capture starts */
+const QUIET_MS = 2000;
 let lastCapture = 0;
 let pending: ReturnType<typeof setTimeout> | null = null;
 
@@ -152,17 +156,22 @@ export async function saveProjectThumbnailNow(projectId: string): Promise<void> 
   }
 }
 
-/** Called after successful saves: capture at most every ~30s, when idle. */
+/** Called after successful saves: capture at most every ~30s, once editing pauses. */
 export function scheduleProjectThumbnail(projectId: string) {
   if (pending) return;
-  const wait = Math.max(1500, MIN_INTERVAL - (Date.now() - lastCapture));
-  pending = setTimeout(() => {
-    pending = null;
-    const run = () => void saveProjectThumbnailNow(projectId);
-    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
-    if (ric) ric(run, { timeout: 4000 });
-    else run();
-  }, wait);
+  const attempt = (wait: number) => {
+    const docAtSchedule = useDoc.getState().doc;
+    pending = setTimeout(() => {
+      pending = null;
+      // still editing: a capture now would stall the next interaction
+      if (useDoc.getState().doc !== docAtSchedule) return attempt(QUIET_MS);
+      const run = () => void saveProjectThumbnailNow(projectId);
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
+      if (ric) ric(run, { timeout: 4000 });
+      else run();
+    }, wait);
+  };
+  attempt(Math.max(QUIET_MS, MIN_INTERVAL - (Date.now() - lastCapture)));
 }
 
 export function cancelScheduledThumbnail() {
