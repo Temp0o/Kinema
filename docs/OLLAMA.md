@@ -41,12 +41,14 @@ computer. A model needs roughly its download size in free RAM, or in GPU memory 
 
 | Your hardware | Model size | Examples |
 |---|---|---|
-| **8 GB RAM**, no dedicated GPU | small, 3–4B | `qwen2.5-coder:3b`, `llama3.2:3b`, `gemma3:4b` |
-| **16 GB RAM** or a GPU with 8 GB | medium, 7–8B | `qwen2.5-coder:7b`, `llama3.1:8b`, `qwen2.5vl:7b` (vision) |
-| **GPU with 24 GB+**, or Apple silicon with 32 GB+ | large, 14B and up | `qwen2.5-coder:14b`, `qwen2.5-coder:32b`, `gemma3:27b` |
+| **8 GB RAM**, no dedicated GPU | small | `qwen3.5:4b` (3.3 GB), `gemma4:e2b` (4.6 GB) |
+| **16 GB RAM** or a GPU with 8 GB | medium | `qwen3.5:9b` (6.6 GB), `gemma4:12b` (7.7 GB) |
+| **GPU with 24 GB+**, or Apple silicon with 32 GB+ | large | `qwen3.8:27b` (18 GB), `qwen3-coder:30b` (19 GB) |
+
+These need a current version of Ollama, so update it first.
 
 ```bash
-ollama pull qwen2.5-coder:7b
+ollama pull qwen3.5:9b
 ```
 
 > [!NOTE]
@@ -61,7 +63,7 @@ ollama pull qwen2.5-coder:7b
 > model Ollama can run, so try a few. Larger models give better layouts. Smaller ones
 > respond faster.
 
-**Vision models** (for example `qwen2.5vl`, `llama3.2-vision` or `gemma3`) can look at
+**Vision models** (for example `qwen3.5`, `qwen3.8` or `gemma4`) can look at
 images. Kinema uses them to match the style of a **screenshot** you provide. Without one,
 style matching uses your project's existing design instead.
 

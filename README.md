@@ -129,9 +129,9 @@ setup and troubleshooting, and **[CONTRIBUTING.md](CONTRIBUTING.md)** before ope
 Kinema's AI features run on [Ollama](https://ollama.com), a free local model runner.
 
 1. Install Ollama from **[ollama.com/download](https://ollama.com/download)** and make sure it is running.
-2. Pull at least one model, for example a small coding model:
+2. Pull at least one model, for example (needs a current Ollama version):
    ```bash
-   ollama pull qwen2.5-coder:7b
+   ollama pull qwen3.5:9b
    ```
 3. Open the **AI** tab in Kinema. Installed models are detected automatically, and each task
    (UI generation, edits, SVG/logos, animation) shows a **Recommended** model you can override.

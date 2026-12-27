@@ -30,6 +30,7 @@ project format.
 - On smaller screens the library shows all categories at once, and the AI assistant takes the
   inspector's place.
 - Updated DOMPurify.
+- Install suggestions now point to current models (Qwen 3.5, Qwen 3.8, Qwen3-Coder).
 
 ## [0.2.0-preview.2] - 2026-11-04
 

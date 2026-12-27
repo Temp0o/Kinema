@@ -301,7 +301,7 @@ function SetupGuide() {
   if (status === 'connected' || status === 'checking' || status === 'unknown') return null;
   const empty = status === 'empty';
   const suggestions = pullSuggestions(models);
-  const rec = suggestions[0]?.model ?? 'qwen2.5-coder:7b';
+  const rec = suggestions[0]?.model ?? 'qwen3.5:9b';
   return (
     <div className="k-ai-setup" data-testid="ai-setup">
       <div className="k-ai-setup__head">

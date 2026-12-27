@@ -190,10 +190,10 @@ export interface PullSuggestion {
 
 /** Models worth pulling when nothing suitable is installed (newer models may exist). */
 export const PULL_SUGGESTIONS: PullSuggestion[] = [
-  { model: 'qwen2.5-coder:7b', why: 'Best all-rounder for HTML/CSS and SVG on 8 GB+ machines', size: '4.7 GB', tasks: ['ui', 'edit', 'svg'] },
-  { model: 'qwen2.5-coder:14b', why: 'Noticeably better layouts; needs 16 GB+ RAM', size: '9.0 GB', tasks: ['ui', 'edit', 'svg'] },
-  { model: 'qwen3:8b', why: 'Strong general model, great at animation JSON', size: '5.2 GB', tasks: ['animation', 'edit'] },
-  { model: 'gemma3:12b', why: 'Vision: can look at your canvas to match its style', size: '8.1 GB', tasks: ['ui', 'edit', 'animation'] },
+  { model: 'qwen3.5:9b', why: 'Best starting point: 8 GB GPU or 16 GB RAM, and it can see your canvas', size: '6.6 GB', tasks: ['ui', 'edit', 'svg', 'animation'] },
+  { model: 'qwen3.5:4b', why: 'For 8 GB machines: fast, simpler layouts', size: '3.3 GB', tasks: ['ui', 'edit', 'svg', 'animation'] },
+  { model: 'qwen3.8:27b', why: 'Much better layouts; needs a 24 GB GPU', size: '18 GB', tasks: ['ui', 'edit', 'svg', 'animation'] },
+  { model: 'qwen3-coder:30b', why: 'Code specialist for a 24 GB GPU', size: '19 GB', tasks: ['ui', 'edit', 'svg'] },
 ];
 
 /** Suggestions relevant to a task (when no suitable model is installed). */
