@@ -30,6 +30,10 @@ export interface ModelInfo {
   contextLength?: number;
   modifiedAt?: string;
   digest?: string;
+  /** cloud model: runs on a remote server, not on this machine */
+  remote?: boolean;
+  /** thinking controls reported by newer servers */
+  thinkingValues?: (boolean | string)[];
 }
 
 export interface RankedModel {
@@ -54,6 +58,10 @@ export function isEmbeddingModel(m: ModelInfo): boolean {
   return /\b(bert|nomic-bert)\b/i.test(fam) && !m.capabilities?.includes('completion');
 }
 
+export function isCloudModel(m: Pick<ModelInfo, 'name' | 'remote'>): boolean {
+  return !!m.remote || /[:-]cloud$/i.test(m.name);
+}
+
 /** Parameter count in billions from "7.6B" / "135M" or the tag (":14b"). */
 export function parseParams(m: Pick<ModelInfo, 'name' | 'parameterSize'>): number | null {
   const fromStr = (s: string | undefined) => {
@@ -75,11 +83,14 @@ interface FamilyRule {
 
 /** First match wins — order from most to least specific. */
 const FAMILY_RULES: FamilyRule[] = [
-  { re: /qwen[\d.]*-?coder|codeqwen/i, label: 'Coder model (Qwen)', scores: { ui: 46, edit: 44, svg: 40, animation: 30 } },
+  { re: /qwen(3|[4-9][\d.]*)-?coder/i, label: 'Coder model (Qwen)', scores: { ui: 48, edit: 46, svg: 42, animation: 32 } },
+  { re: /qwen[\d.]*-?coder|codeqwen/i, label: 'Coder model (older Qwen)', scores: { ui: 40, edit: 38, svg: 36, animation: 28 } },
   { re: /devstral|codestral/i, label: 'Coder model (Mistral)', scores: { ui: 42, edit: 42, svg: 36, animation: 30 } },
   { re: /deepseek-coder/i, label: 'Coder model (DeepSeek)', scores: { ui: 42, edit: 40, svg: 36, animation: 28 } },
   { re: /granite[\d.]*-code|yi-coder|opencoder/i, label: 'Coder model', scores: { ui: 38, edit: 36, svg: 32, animation: 26 } },
   { re: /codellama|codegemma|starcoder/i, label: 'Coder model (older)', scores: { ui: 34, edit: 32, svg: 30, animation: 22 } },
+  { re: /qwen(3\.[5-9]|[4-9](?![\d]*b))/i, label: 'Current general model (Qwen)', scores: { ui: 44, edit: 44, svg: 38, animation: 42 } },
+  { re: /gemma-?([4-9])(?!\d*b)/i, label: 'Current general model (Gemma)', scores: { ui: 40, edit: 40, svg: 34, animation: 40 } },
   { re: /qwen3|qwen2\.5|qwq/i, label: 'Strong instruct model (Qwen)', scores: { ui: 34, edit: 36, svg: 30, animation: 38 } },
   { re: /gpt-oss|magistral|mistral-small|mistral-nemo|cogito/i, label: 'Strong instruct model', scores: { ui: 33, edit: 35, svg: 30, animation: 37 } },
   { re: /gemma3|gemma-3/i, label: 'Strong instruct model (Gemma 3)', scores: { ui: 32, edit: 33, svg: 30, animation: 36 } },
@@ -123,6 +134,8 @@ function quantScore(q: string | undefined): { pts: number; note: string } {
 /** Score one model for a task. Returns null for models that can't do chat (embeddings). */
 export function scoreModel(m: ModelInfo, task: AITask, opts: RecommendOptions = {}): RankedModel | null {
   if (isEmbeddingModel(m)) return null;
+  // never suggested: using one sends the design to a server, which the user has to choose
+  if (isCloudModel(m)) return { name: m.name, score: -100, reason: 'Cloud model · your design leaves this computer', suitable: false };
   const fam = familyOf(m);
   let score = fam.scores[task];
   const notes: string[] = [fam.label];
@@ -155,13 +168,13 @@ export function recommendModels(models: ModelInfo[], task: AITask, opts: Recomme
 
 /** Best suitable model for a task, or the best available one if none is "suitable". */
 export function bestModel(models: ModelInfo[], task: AITask, opts: RecommendOptions = {}): RankedModel | null {
-  return recommendModels(models, task, opts)[0] ?? null;
+  return recommendModels(models.filter((m) => !isCloudModel(m)), task, opts)[0] ?? null;
 }
 
 /** Best model across all tasks (for "use one model for everything"). */
 export function bestOverall(models: ModelInfo[]): RankedModel | null {
   const totals = new Map<string, number>();
-  for (const t of TASKS) for (const r of recommendModels(models, t)) totals.set(r.name, (totals.get(r.name) ?? 0) + r.score);
+  for (const t of TASKS) for (const r of recommendModels(models.filter((m) => !isCloudModel(m)), t)) totals.set(r.name, (totals.get(r.name) ?? 0) + r.score);
   const [name] = [...totals.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
   if (!name) return null;
   return scoreModel(models.find((m) => m.name === name)!, 'ui');

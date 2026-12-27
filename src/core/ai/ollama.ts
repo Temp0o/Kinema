@@ -203,6 +203,9 @@ interface TagsModel {
   size?: number;
   digest?: string;
   modified_at?: string;
+  /** set on cloud models: requests are forwarded off this machine */
+  remote_host?: string;
+  remote_model?: string;
   details?: { family?: string; families?: string[] | null; parameter_size?: string; quantization_level?: string };
 }
 
@@ -219,6 +222,7 @@ export async function listModels(opts: CallOpts = {}): Promise<ModelInfo[]> {
       size: m.size,
       digest: m.digest,
       modifiedAt: m.modified_at,
+      remote: !!(m.remote_host || m.remote_model) || undefined,
       family: m.details?.family,
       families: m.details?.families ?? undefined,
       parameterSize: m.details?.parameter_size,
@@ -231,6 +235,8 @@ export interface LoadedModel {
   /** bytes held in GPU memory (0 = CPU only) */
   sizeVram?: number;
   expiresAt?: string;
+  /** context window it was loaded with (newer servers) */
+  contextLength?: number;
 }
 
 /** /api/ps — models currently loaded in memory (empty list on older servers). */
@@ -239,9 +245,9 @@ export async function loadedModels(opts: CallOpts = {}): Promise<LoadedModel[]> 
   const res = await send(base, '/api/ps', {}, { firstByteMs: opts.timeoutMs ?? 4000 }, opts.signal);
   if (res.status === 404) return [];
   if (!res.ok) throw errorFromBody(res.status, res.text);
-  const j = parseJson<{ models?: { name?: string; model?: string; size_vram?: number; expires_at?: string }[] }>(res, 'loaded models');
+  const j = parseJson<{ models?: { name?: string; model?: string; size_vram?: number; expires_at?: string; context_length?: number }[] }>(res, 'loaded models');
   return (j.models ?? [])
-    .map((m) => ({ name: m.name ?? m.model ?? '', sizeVram: m.size_vram, expiresAt: m.expires_at }))
+    .map((m) => ({ name: m.name ?? m.model ?? '', sizeVram: m.size_vram, expiresAt: m.expires_at, contextLength: m.context_length }))
     .filter((m) => m.name);
 }
 
@@ -249,9 +255,11 @@ export async function loadedModels(opts: CallOpts = {}): Promise<LoadedModel[]> 
  * Load a model into memory ahead of time (an empty generate request), so the first
  * generation after selecting a model starts immediately. Resolves when loaded.
  */
-export async function preloadModel(name: string, opts: CallOpts & { keepAlive?: string | number } = {}): Promise<void> {
+export async function preloadModel(name: string, opts: CallOpts & { keepAlive?: string | number; numCtx?: number } = {}): Promise<void> {
   const base = opts.baseUrl ?? getOllamaBaseUrl();
   const body: Record<string, unknown> = { model: name };
+  // Ollama reloads a model when the context size changes, so load it with the size generation will use
+  if (opts.numCtx) body.options = { num_ctx: opts.numCtx };
   if (opts.keepAlive !== undefined && opts.keepAlive !== '') body.keep_alive = opts.keepAlive;
   // loading a large model from disk can take a while: allow up to 3 minutes
   const res = await send(base, '/api/generate', { method: 'POST', body }, { firstByteMs: opts.timeoutMs ?? 180_000 }, opts.signal);
@@ -271,6 +279,8 @@ export interface ModelDetails {
   family?: string;
   parameterSize?: string;
   quantization?: string;
+  /** thinking controls of newer servers, e.g. [false, true] or ["low","medium","high"] */
+  thinkingValues?: (boolean | string)[];
 }
 
 const showCache = new Map<string, Promise<ModelDetails>>();
@@ -288,6 +298,7 @@ export function showModel(name: string, opts: CallOpts & { digest?: string } = {
         capabilities?: string[];
         details?: { family?: string; parameter_size?: string; quantization_level?: string };
         model_info?: Record<string, unknown>;
+        thinking?: { values?: (boolean | string)[] };
       }>(res, 'model details');
       let ctx: number | undefined;
       for (const [k, v] of Object.entries(j.model_info ?? {})) if (k.endsWith('.context_length') && typeof v === 'number') ctx = v;
@@ -297,6 +308,7 @@ export function showModel(name: string, opts: CallOpts & { digest?: string } = {
         family: j.details?.family,
         parameterSize: j.details?.parameter_size,
         quantization: j.details?.quantization_level,
+        thinkingValues: j.thinking?.values,
       };
     })();
     showCache.set(key, p);

@@ -50,6 +50,10 @@ export interface AIJob {
   modelLoaded?: boolean;
   capabilities?: string[];
   contextLength?: number;
+  /** context window the model is already loaded with */
+  loadedContext?: number;
+  /** the model reasons even with thinking switched off (level-only controls) */
+  alwaysThinks?: boolean;
   styleSource: StyleSource;
   presetId?: string;
   settings: AISettings;
@@ -113,13 +117,27 @@ export class AIError extends Error {
 
 const OUTPUT_BUDGET: Record<AIMode, number> = { page: 6000, section: 3500, component: 2200, edit: 2000, regenerate: 2000, animate: 1400, svg: 2400 };
 
+/** Reasoning counts against num_predict, so leave room for it. */
+const THINK_BUDGET = 4000;
+
+const roundContext = (need: number) => Math.ceil(need / 2048) * 2048;
+
+/** Context to pre-load a model with, so the first generation doesn't force a reload. */
+export function preloadContext(mode: AIMode, settings: AISettings, contextLength?: number): number {
+  const typical = roundContext(2500 + OUTPUT_BUDGET[mode]);
+  return Math.min(Math.max(settings.numCtx, typical), Math.max(contextLength ?? 32768, settings.numCtx));
+}
+
 function contextFor(job: AIJob, messages: ChatMessage[], out: number, images: boolean): { numCtx: number; need: number; max: number } {
   const need = estimateTokens(messages.map((m) => m.content).join('\n')) + (images ? 900 : 0) + out;
   const max = job.contextLength ?? 32768;
-  const rounded = Math.ceil(need / 2048) * 2048;
-  const numCtx = Math.min(Math.max(job.settings.numCtx, rounded), Math.max(max, job.settings.numCtx));
+  const wanted = Math.min(Math.max(job.settings.numCtx, roundContext(need)), Math.max(max, job.settings.numCtx));
+  // a bigger window that is already loaded is free; asking for another size reloads the model
+  const numCtx = job.loadedContext && job.loadedContext >= wanted ? job.loadedContext : wanted;
   return { numCtx, need, max };
 }
+
+const TRUNCATED = 'The model ran out of room before finishing, so the design may be incomplete. Try a smaller request or a larger context size.';
 
 /** External image URLs can't load offline — they become Kinema image placeholders. */
 const mapSrc = (src: string) => (/^(https?:)?\/\//i.test(src.trim()) ? '' : src);
@@ -141,6 +159,8 @@ async function stream(job: AIJob, messages: ChatMessage[], o: StreamOpts, cb: AI
     phase = 'loading';
     cb.onPhase?.('loading', `Loading ${job.model} into memory — the first run after switching models can take a moment…`);
   }
+  const thinks = job.capabilities?.includes('thinking') && (job.settings.think || job.alwaysThinks);
+  const extra = thinks ? THINK_BUDGET : 0;
   const res = await chat(
     {
       model: job.model,
@@ -149,7 +169,7 @@ async function stream(job: AIJob, messages: ChatMessage[], o: StreamOpts, cb: AI
       think: job.settings.think,
       capabilities: job.capabilities,
       keepAlive: job.settings.keepAlive || undefined,
-      options: { temperature: o.temperature ?? job.settings.temperature, num_ctx: o.numCtx, num_predict: o.numPredict, seed: o.seed },
+      options: { temperature: o.temperature ?? job.settings.temperature, num_ctx: job.loadedContext && job.loadedContext >= o.numCtx + extra ? job.loadedContext : o.numCtx + extra, num_predict: o.numPredict + extra, seed: o.seed },
     },
     (p) => {
       const now = performance.now();
@@ -191,8 +211,10 @@ async function runHtml(job: AIJob & { mode: 'page' | 'section' | 'component' }, 
   const ctx = contextFor(job, messages, OUTPUT_BUDGET[job.mode], !!image);
   const totals: RunStats = { tokens: 0, tokensPerSecond: 0, attempts: 0 };
   let imported: HtmlImportResult | null = null;
+  let truncated = false;
   for (let attempt = 1; attempt <= 2 && !imported; attempt++) {
     const res = await stream(job, messages, { numCtx: ctx.numCtx, numPredict: OUTPUT_BUDGET[job.mode] + 1500, attempt }, cb, signal, totals);
+    truncated = res.doneReason === 'length';
     const html = extractHtml(res.content);
     let error = '';
     if (!html) error = 'it contained no HTML markup.';
@@ -209,7 +231,8 @@ async function runHtml(job: AIJob & { mode: 'page' | 'section' | 'component' }, 
   cb.onPhase?.('building');
   const label = aiLabel(job.prompt);
   const out = await insertGenerated(imported!, job.mode, label);
-  return { kind: 'inserted', label, rootIds: out.rootIds, historyId: out.historyId, warnings: imported!.warnings, stats: totals };
+  const warnings = truncated ? [TRUNCATED, ...imported!.warnings] : imported!.warnings;
+  return { kind: 'inserted', label, rootIds: out.rootIds, historyId: out.historyId, warnings, stats: totals };
 }
 
 async function runEdit(job: AIJob, cb: AICallbacks, signal: AbortSignal): Promise<AIOutcome> {
@@ -234,8 +257,15 @@ async function runEdit(job: AIJob, cb: AICallbacks, signal: AbortSignal): Promis
   const reserved = reservedIdsFor(doc, targets.rootAsBody ? ser.ids.filter((id) => id !== targets.ids[0]) : ser.ids);
   const totals: RunStats = { tokens: 0, tokensPerSecond: 0, attempts: 0 };
   let imported: HtmlImportResult | null = null;
+  let room = out + 1000;
   for (let attempt = 1; attempt <= 2 && !imported; attempt++) {
-    const res = await stream(job, messages, { numCtx: ctx.numCtx, numPredict: out + 1000, attempt }, cb, signal, totals);
+    const res = await stream(job, messages, { numCtx: ctx.numCtx + (room - out - 1000), numPredict: room, attempt }, cb, signal, totals);
+    // a cut-off reply would replace the selection and silently delete whatever it didn't reach
+    if (res.doneReason === 'length') {
+      if (attempt === 2) throw new AIError('output', 'The model ran out of room before finishing, so nothing was changed. Select a smaller part of the page or raise the context size.');
+      room = Math.ceil(room * 1.6);
+      continue;
+    }
     const html = extractHtml(res.content);
     let error = '';
     if (!html) error = 'it contained no HTML markup.';

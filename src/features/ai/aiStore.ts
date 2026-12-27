@@ -20,8 +20,8 @@ import {
   showModel,
   version as ollamaVersion,
 } from '@/core/ai/ollama';
-import { TASKS, bestModel, bestOverall, recommendModels, type AITask, type ModelInfo } from '@/core/ai/recommend';
-import { AIError, MODE_TASK, runAIJob, type AIJob, type AIMode, type AIOutcome, type AIPhase, type AIProgress, type AISettings, type SvgVariant } from '@/core/ai/generate';
+import { TASKS, bestModel, bestOverall, isCloudModel, recommendModels, type AITask, type ModelInfo } from '@/core/ai/recommend';
+import { AIError, MODE_TASK, preloadContext, runAIJob, type AIJob, type AIMode, type AIOutcome, type AIPhase, type AIProgress, type AISettings, type SvgVariant } from '@/core/ai/generate';
 import { pageHasContent, type StyleSource } from '@/core/ai/styleContext';
 import { aiLabel, insertSvgNode, svgNodeName } from '@/core/ai/apply';
 import { captureCanvasImage } from './capture';
@@ -135,6 +135,8 @@ interface AIState {
   lastChecked: number;
   /** models currently resident in memory (from /api/ps) */
   loaded: string[];
+  /** context window each loaded model was loaded with */
+  loadedContext: Record<string, number>;
   /** model being pre-loaded into memory right now */
   warming: string | null;
 
@@ -174,6 +176,12 @@ let controller: AbortController | null = null;
 let refreshing: Promise<void> | null = null;
 let histSeq = 1;
 
+function loadedState(list: { name: string; contextLength?: number }[]) {
+  const loadedContext: Record<string, number> = {};
+  for (const m of list) if (m.contextLength) loadedContext[m.name] = m.contextLength;
+  return { loaded: list.map((m) => m.name), loadedContext };
+}
+
 export const useAI = create<AIState>()((set, get) => ({
   baseUrl: getOllamaBaseUrl(),
   status: 'unknown',
@@ -181,6 +189,7 @@ export const useAI = create<AIState>()((set, get) => ({
   connectionError: null,
   models: [],
   loaded: [],
+  loadedContext: {},
   warming: null,
   lastChecked: 0,
 
@@ -213,14 +222,14 @@ export const useAI = create<AIState>()((set, get) => ({
           tags.map(async (m) => {
             try {
               const d = await showModel(m.name, { baseUrl, digest: m.digest });
-              return { ...m, capabilities: d.capabilities, contextLength: d.contextLength, family: m.family ?? d.family, parameterSize: m.parameterSize ?? d.parameterSize, quantization: m.quantization ?? d.quantization };
+              return { ...m, thinkingValues: d.thinkingValues, capabilities: d.capabilities, contextLength: d.contextLength, family: m.family ?? d.family, parameterSize: m.parameterSize ?? d.parameterSize, quantization: m.quantization ?? d.quantization };
             } catch {
               return m;
             }
           }),
         );
         const loaded = await loadedModels({ baseUrl }).catch(() => []);
-        set({ baseUrl, status: withCaps.length ? 'connected' : 'empty', serverVersion: ver, connectionError: null, models: withCaps, loaded: loaded.map((m) => m.name), lastChecked: Date.now() });
+        set({ baseUrl, status: withCaps.length ? 'connected' : 'empty', serverVersion: ver, connectionError: null, models: withCaps, ...loadedState(loaded), lastChecked: Date.now() });
       } catch (e) {
         const offline = e instanceof OllamaError && (e.kind === 'not-running' || e.kind === 'timeout');
         set({ baseUrl, status: offline ? 'offline' : 'error', connectionError: e instanceof Error ? e.message : String(e), models: [], serverVersion: null, lastChecked: Date.now() });
@@ -258,7 +267,7 @@ export const useAI = create<AIState>()((set, get) => ({
   async refreshLoaded() {
     try {
       const loaded = await loadedModels({ baseUrl: get().baseUrl });
-      set({ loaded: loaded.map((m) => m.name) });
+      set(loadedState(loaded));
     } catch {
       /* server gone: keep last known */
     }
@@ -269,9 +278,12 @@ export const useAI = create<AIState>()((set, get) => ({
     if (s.status !== 'connected') return;
     const model = (TASKS as readonly string[]).includes(modelOrTask) ? resolveModel(modelOrTask as AITask) : modelOrTask;
     if (!model || s.loaded.includes(model) || s.warming === model || s.run.status === 'running') return;
+    const info = s.models.find((m) => m.name === model);
+    if (info && isCloudModel(info)) return;
     set({ warming: model });
     try {
-      await preloadModel(model, { baseUrl: s.baseUrl, keepAlive: s.settings.keepAlive || undefined });
+      const numCtx = preloadContext(s.mode, s.settings, info?.contextLength);
+      await preloadModel(model, { baseUrl: s.baseUrl, keepAlive: s.settings.keepAlive || undefined, numCtx });
       set((st) => ({ loaded: st.loaded.includes(model) ? st.loaded : [...st.loaded, model] }));
     } catch {
       /* best effort — the first generation will load it */
@@ -319,6 +331,8 @@ export const useAI = create<AIState>()((set, get) => ({
       modelLoaded: get().loaded.includes(model),
       capabilities: info?.capabilities,
       contextLength: info?.contextLength,
+      loadedContext: get().loaded.includes(model) ? get().loadedContext[model] : undefined,
+      alwaysThinks: !!info?.thinkingValues?.length && !info.thinkingValues.includes(false),
       styleSource: s.styleSource,
       presetId: s.presetId,
       settings: s.settings,

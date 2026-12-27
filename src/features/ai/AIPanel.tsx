@@ -36,7 +36,7 @@ import { Button, IconButton, Popover, Segmented, Select, Slider, Switch, TextInp
 import { EXAMPLE_PROMPTS } from '@/core/ai/prompts';
 import { MODE_TASK } from '@/core/ai/generate';
 import { STYLE_PRESETS, STYLE_SOURCE_LABELS, pageHasContent, type StyleSource } from '@/core/ai/styleContext';
-import { TASK_LABELS, formatBytes, pullSuggestions, recommendModels } from '@/core/ai/recommend';
+import { TASK_LABELS, formatBytes, isCloudModel, pullSuggestions, recommendModels } from '@/core/ai/recommend';
 import { currentRootId } from '@/core/store/actions';
 import { useAI, useResolvedModel, type UiMode } from './aiStore';
 import { LivePreview } from './LivePreview';
@@ -243,6 +243,7 @@ function ModelPicker() {
                   {i === 0 && r.suitable && <span className="k-badge k-badge--accent">Recommended</span>}
                   {m.capabilities?.includes('vision') && <span className="k-badge">Vision</span>}
                   {m.capabilities?.includes('thinking') && <span className="k-badge">Thinking</span>}
+                  {isCloudModel(m) && <span className="k-badge">Cloud</span>}
                   {r.name === current && <Check className="k-ai-modelrow__check" />}
                 </span>
                 <span className="k-ai-modelrow__meta">

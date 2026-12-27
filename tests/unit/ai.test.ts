@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createNdjsonParser, ThinkFilter, stripThink, stripFences, extractHtml, extractSvg, extractJson, splitStyleAndMarkup, summarizePrompt } from '@/core/ai/text';
 import { validateSvg, uniquifySvgIds, svgFromReply } from '@/core/ai/svg';
-import { recommendModels, bestModel, isEmbeddingModel, parseParams, type ModelInfo } from '@/core/ai/recommend';
+import { recommendModels, bestModel, bestOverall, scoreModel, isEmbeddingModel, parseParams, type ModelInfo } from '@/core/ai/recommend';
 import { validateAnimations, normalizeEasing } from '@/core/ai/animSpec';
 import { buildChatBody, chat, OllamaError } from '@/core/ai/ollama';
 import { platform } from '@/platform';
+import { preloadContext } from '@/core/ai/generate';
 
 // ─── NDJSON ───────────────────────────────────────────────────────────────────
 
@@ -323,5 +324,29 @@ describe('model pre-loading', () => {
     expect(typeof ollamaApi.preloadModel).toBe('function');
     expect(typeof ollamaApi.loadedModels).toBe('function');
     expect(typeof ollamaApi.unloadModel).toBe('function');
+  });
+});
+
+describe('newer Ollama models', () => {
+  const local = { name: 'qwen3.8:27b', parameterSize: '27B' };
+  const cloud = { name: 'qwen3-coder:480b-cloud', parameterSize: '480B' };
+
+  it('never picks a cloud model on its own', () => {
+    expect(bestModel([cloud, { name: 'llama3.1:8b' }], 'ui')?.name).toBe('llama3.1:8b');
+    expect(bestModel([cloud, { name: 'x:1b', remote: true }], 'ui')).toBeNull();
+    expect(bestOverall([cloud])).toBeNull();
+  });
+
+  it('ranks current model families above older ones', () => {
+    for (const name of ['qwen3.8:27b', 'qwen4:14b', 'gemma4:12b']) {
+      expect(scoreModel({ name, parameterSize: '14B' }, 'ui')!.score).toBeGreaterThan(scoreModel({ name: 'llama3.1:14b', parameterSize: '14B' }, 'ui')!.score);
+    }
+    expect(bestModel([local, { name: 'qwen2.5-coder:14b', parameterSize: '14B' }], 'ui')?.name).toBe('qwen3.8:27b');
+  });
+
+  it('pre-loads with a context large enough for the first run', () => {
+    const settings = { temperature: 0.5, numCtx: 8192, keepAlive: '10m', think: false };
+    expect(preloadContext('page', settings, 131072)).toBeGreaterThanOrEqual(10240);
+    expect(preloadContext('animate', settings, 131072)).toBe(8192);
   });
 });

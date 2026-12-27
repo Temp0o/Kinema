@@ -8,6 +8,8 @@ import { extractStyleContext, renderStyleContext, STYLE_PRESETS, renderPreset } 
 import { applyAnimations, applyEdit, editTargets, insertGenerated, reservedIdsFor } from '@/core/ai/apply';
 import { validateAnimations } from '@/core/ai/animSpec';
 import { readFileSync } from 'node:fs';
+import { runAIJob } from '@/core/ai/generate';
+import { platform } from '@/platform';
 
 const SAMPLE = `<style>
 .hero{display:flex;gap:24px;padding:64px;background:#0b1020;color:#e7eaf6}
@@ -170,5 +172,27 @@ describe('apply', () => {
     expect(r.count).toBe(1);
     expect(useDoc.getState().doc.nodes[target].animations).toHaveLength(1);
     expect(useDoc.getState().past).toHaveLength(2);
+  });
+});
+
+describe('cut-off replies', () => {
+  it('never replaces the selection with a truncated edit', async () => {
+    const { hero } = loadSample();
+    const original = platform.http.request;
+    const reply = '<style>.hero{display:flex}</style><section class="hero"><h1>Only the first';
+    platform.http.request = async (_req, onChunk) => {
+      onChunk?.(JSON.stringify({ message: { role: 'assistant', content: reply }, done: false }) + '\n');
+      onChunk?.(JSON.stringify({ done: true, done_reason: 'length' }) + '\n');
+      return { ok: true, status: 200, text: '' };
+    };
+    const before = JSON.stringify(useDoc.getState().doc.nodes);
+    try {
+      await expect(
+        runAIJob({ mode: 'edit', prompt: 'shorter', model: 'm', styleSource: 'fresh', settings: { temperature: 0.5, numCtx: 8192, keepAlive: '10m', think: false }, selection: [hero] }, {}, new AbortController().signal),
+      ).rejects.toThrow(/nothing was changed/i);
+    } finally {
+      platform.http.request = original;
+    }
+    expect(JSON.stringify(useDoc.getState().doc.nodes)).toBe(before);
   });
 });
