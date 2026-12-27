@@ -369,3 +369,16 @@
 .k-lib__animitem > :first-child {
   height: 56px;
 }
+
+/* Short screens: drop the decorative previews so every category is visible without scrolling. */
+@media (max-height: 900px) {
+  .k-lib__home {
+    gap: 6px;
+  }
+  .k-lib__tilepreview {
+    display: none;
+  }
+  .k-lib__tilebody {
+    padding: 8px 10px;
+  }
+}

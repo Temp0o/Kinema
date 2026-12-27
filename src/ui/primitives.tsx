@@ -177,7 +177,8 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
           onChange?.(e.target.value);
         }}
         onKeyDown={(e) => {
-          e.stopPropagation();
+          // typing stays in the field; app shortcuts (Ctrl/⌘/Alt combos) still reach the window
+          if (!(e.ctrlKey || e.metaKey || e.altKey)) e.stopPropagation();
           if (e.key === 'Enter' && onCommit) {
             onCommit(local);
             (e.target as HTMLInputElement).blur();

@@ -174,7 +174,8 @@ function PresetCard({ preset, targets }: { preset: AnimationPreset; targets: str
   );
 }
 
-export function PresetBrowser() {
+/** `focusSearch` is for popups opened to pick a preset; a docked library must not grab the keyboard. */
+export function PresetBrowser({ focusSearch = false }: { focusSearch?: boolean } = {}) {
   const selection = useUI((s) => s.selection);
   const targetName = useDoc((s) => (selection.length === 1 ? s.doc.nodes[selection[0]]?.name : null));
   const [query, setQuery] = useState('');
@@ -229,7 +230,7 @@ export function PresetBrowser() {
           onChange={setQuery}
           placeholder="Search presets…"
           icon={<Search />}
-          autoFocus
+          autoFocus={focusSearch}
           suffix={
             query ? (
               <button className="k-anim-clear" aria-label="Clear search" onClick={() => setQuery('')}>

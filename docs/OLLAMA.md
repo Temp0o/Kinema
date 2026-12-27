@@ -49,6 +49,11 @@ computer. A model needs roughly its download size in free RAM, or in GPU memory 
 ollama pull qwen2.5-coder:7b
 ```
 
+> [!NOTE]
+> Ollama also offers **cloud models** (names ending in `-cloud` or `:cloud`). They run on Ollama's
+> servers, so your design and prompt leave your computer. Kinema labels them **Cloud** and never
+> picks one for you.
+
 > [!TIP]
 > Model names and the best choices change quickly. Browse the
 > **[Ollama library](https://ollama.com/library)** for current models. **Coder** and

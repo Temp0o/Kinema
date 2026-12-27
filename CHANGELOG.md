@@ -9,6 +9,28 @@ project format.
 
 ## [Unreleased]
 
+## [0.2.0-preview.3] - 2026-12-27
+
+### Fixed
+
+- Editing large pages no longer stalls: project thumbnails and AI screenshots skip everything outside
+  the captured area, and thumbnails wait until you pause editing.
+- A reply that runs out of room can no longer replace (and silently delete) part of your selection.
+  Cut-off pages and sections now show a warning.
+- Pre-loading a model now uses the same context size as generation, so Ollama doesn't load it twice.
+- The workspace switcher is no longer covered by the device buttons on laptop-sized windows.
+- App shortcuts (Ctrl/Alt combinations) work while the cursor is in a text field.
+- Opening the Animate workspace no longer moves the cursor into the preset search.
+
+### Changed
+
+- Ollama cloud models are labelled and never chosen automatically.
+- Newer Qwen and Gemma model families rank above older ones.
+- Thinking models get extra room for their reasoning.
+- On smaller screens the library shows all categories at once, and the AI assistant takes the
+  inspector's place.
+- Updated DOMPurify.
+
 ## [0.2.0-preview.2] - 2026-11-04
 
 ### Added

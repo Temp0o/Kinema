@@ -292,7 +292,7 @@ function MultiSelection({ ids }: { ids: NodeId[] }) {
 export function AnimatePanel() {
   const selection = useUI((s) => s.selection);
   const browser = usePlayback((s) => s.presetBrowser);
-  if (browser) return <PresetBrowser />;
+  if (browser) return <PresetBrowser focusSearch />;
   if (!selection.length) return <PageAnimations />;
   if (selection.length > 1) return <MultiSelection ids={selection} />;
   return <NodeAnimations id={selection[0]} />;

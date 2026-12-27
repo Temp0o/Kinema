@@ -707,3 +707,39 @@
     animation: none;
   }
 }
+
+/* Narrow windows (laptops, and Windows where the window controls take 138px of the bar):
+   shed secondary controls so the workspace switcher is never covered. */
+.k-titlebar {
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+}
+@media (max-width: 1600px) {
+  .k-titlebar__width {
+    display: none;
+  }
+}
+@media (max-width: 1440px) {
+  .k-titlebar {
+    gap: 6px;
+  }
+  .k-modes__item:not([aria-selected='true']) span {
+    display: none;
+  }
+  .k-titlebar__sep {
+    margin: 0 2px;
+  }
+}
+@media (max-width: 1240px) {
+  .k-titlebar__status,
+  .k-titlebar__play,
+  .k-titlebar__right > .k-titlebar__sep {
+    display: none;
+  }
+}
+
+/* On laptop widths the assistant takes the inspector's place, so the canvas stays usable. */
+@media (max-width: 1500px) {
+  .k-editor__body:has(> .k-assistant) > .k-panel--right {
+    display: none;
+  }
+}
