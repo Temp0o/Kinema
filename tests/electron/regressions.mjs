@@ -17,7 +17,7 @@ const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 
 const app = await electron.launch({
   executablePath: require('electron'),
   args: ['.', '--no-sandbox', '--disable-gpu'],
-  env: { ...process.env, KINEMA_DATA_DIR: mkdtempSync(path.join(tmpdir(), 'kinema-reg-')), VITE_DEV_SERVER_URL: '' },
+  env: { ...process.env, KINEMA_DATA_DIR: mkdtempSync(path.join(tmpdir(), 'kinema-reg-')), VITE_DEV_SERVER_URL: '', KINEMA_NO_TOUR: '1' },
 });
 const w = await app.firstWindow();
 const errors = [];
@@ -84,9 +84,10 @@ await w.waitForSelector('.kc-root [data-kroot]');
 await w.waitForTimeout(500);
 check('blank project frame is freeform (not flex/grid)', !/flex|grid/.test(await frameDisplay()), `(display: ${await frameDisplay()})`);
 check('toolbar shows the page in Free layout', (await pageMode()) === 'Free');
-await w.locator('[data-tab="insert"]').click();
-await w.waitForTimeout(800);
-await w.locator('[data-panel="insert"] [draggable="true"]').nth(4).click();
+// The Library is the default left panel in the Design workspace.
+await w.locator('[data-tour="library-components"]').click();
+await w.waitForTimeout(600);
+await w.locator('[data-tour="library-card"]').nth(4).click();
 await w.waitForTimeout(300);
 const lastPos = (await topLevel()).at(-1)?.pos;
 check('inserted component is free-positioned', lastPos === 'absolute', `(${lastPos})`);
@@ -108,21 +109,21 @@ await w.waitForTimeout(200);
 check('Ctrl+1 zooms to 100%', (await w.evaluate(() => document.querySelector('.k-titlebar__zoom')?.textContent))?.startsWith('100%'), `(fit was ${zoomLabel})`);
 await w.evaluate(() => { const r = document.querySelector('.kc-root [data-kroot]'); if (r) r.style.minHeight = ''; });
 
-// ── 3. Preview exit is always reachable ──
-await w.getByRole('button', { name: /^preview$/i }).click();
+// ── 3. Preview exit is always reachable (Preview is an in-place workspace; the top bar stays) ──
+await w.locator('[data-tour="mode-preview"]').click();
 await w.waitForTimeout(1200);
-const back = w.getByRole('button', { name: /back to editor/i });
+const back = w.locator('[data-tour="mode-design"]');
 const box = await back.boundingBox();
 const winW = await w.evaluate(() => window.innerWidth);
-check('Preview has a Back to editor button', !!box);
-check('Back button is clear of native window controls (left side)', !!box && box.x + box.width < winW - 160, box ? `(x=${Math.round(box.x)}, win=${winW})` : '');
+check('Preview keeps the Design (exit) control visible', !!box && (await w.evaluate(() => !!document.querySelector('.k-preview'))));
+check('Exit control is clear of native window controls', !!box && box.x + box.width < winW - 160, box ? `(x=${Math.round(box.x)}, win=${winW})` : '');
 const right = await w.evaluate(() => { const g = document.querySelector('.k-preview__right'); return g ? Math.round(g.getBoundingClientRect().right) : null; });
 const safe = await w.evaluate(() => { const b = document.querySelector('.k-preview__bar'); return b ? parseFloat(getComputedStyle(b).paddingRight) : 0; });
 check('Preview toolbar reserves the title-bar safe area on the right', safe >= 10, `(padding-right ${safe}px, right group ends at ${right})`);
 await w.screenshot({ path: `${out}/electron-preview-bar.png` });
 await back.click();
 await w.waitForTimeout(400);
-check('Back to editor closes Preview', !(await w.evaluate(() => !!document.querySelector('.k-preview'))));
+check('Design closes Preview', !(await w.evaluate(() => !!document.querySelector('.k-preview'))));
 await w.keyboard.press('Control+Enter');
 await w.waitForTimeout(800);
 await w.keyboard.press('Escape');
@@ -167,6 +168,48 @@ check('distribute is one undo step', Math.abs((undone[1].l - (undone[0].l + undo
 // ── 4. Keyboard: no two commands silently share a shortcut ──
 const conflicts = await w.evaluate(() => window.__kinemaKeymap?.findConflicts() ?? null);
 check('no conflicting keyboard shortcuts', Array.isArray(conflicts) && conflicts.length === 0, JSON.stringify(conflicts));
+
+// ── 5. Shortcut customisation in the real app ──
+await w.keyboard.press('Escape');
+await w.keyboard.press('Control+/');
+await w.locator('[data-testid="shortcuts-search"]').waitFor({ timeout: 5000 });
+await w.locator('[data-testid="shortcuts-search"]').fill('duplicate');
+await w.locator('[data-testid="shortcut-edit.duplicate"]').click();
+await w.keyboard.press('Control+Shift+j');
+await w.waitForTimeout(150);
+const rebound = await w.locator('[data-testid="shortcut-edit.duplicate"]').innerText();
+check('shortcut can be rebound in the dialog', /J/.test(rebound) && /Shift/.test(rebound), `(${rebound.replace(/\n/g, ' ')})`);
+await w.locator('[data-testid="shortcuts-reset-all"]').click();
+await w.waitForTimeout(100);
+check('reset all restores defaults', /D/.test(await w.locator('[data-testid="shortcut-edit.duplicate"]').innerText()));
+await w.keyboard.press('Escape');
+await w.waitForTimeout(150);
+
+// ── 6. One-click choreography of the whole page (Animate, nothing selected) ──
+await w.locator('.kc-viewport').click({ position: { x: 6, y: 6 } });
+await w.keyboard.press('Alt+2');
+await w.waitForTimeout(300);
+const choreo = w.locator('[data-testid="choreo"] [data-choreo="cascade"]').first();
+check('Animate workspace offers page choreography', (await choreo.count()) === 1);
+if (await choreo.count()) {
+  await choreo.click();
+  await w.waitForTimeout(250);
+  const running = await w.evaluate(() => [...document.querySelectorAll('.kc-root [data-kid]')].filter((e) => e.getAnimations().length).length);
+  check('choreography animates the page right away', running >= 3, `(${running} elements animating)`);
+}
+await w.keyboard.press('Alt+1');
+await w.waitForTimeout(200);
+
+// ── 7. History: jump straight back to how the project opened ──
+await w.locator('[data-testid="history-button"]').click();
+await w.locator('[data-testid="history"]').waitFor({ timeout: 5000 });
+const steps = await w.locator('[data-testid="history"] [role="option"]').count();
+check('History lists the session steps', steps >= 3, `(${steps} rows)`);
+await w.locator('[data-testid="history"] [role="option"]').first().click();
+await w.waitForTimeout(200);
+const undoDisabled = await w.locator('button[aria-label="Undo"]').isDisabled();
+check('clicking “Opened project” undoes everything in one go', undoDisabled);
+await w.keyboard.press('Escape');
 
 await app.close();
 check('no renderer errors', errors.length === 0, errors.slice(0, 3).join(' | '));

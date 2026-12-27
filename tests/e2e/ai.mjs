@@ -76,7 +76,7 @@ await page.getByRole('button', { name: /new project/i }).first().click();
 await page.getByRole('button', { name: /create project/i }).click({ timeout: 4000 }).catch(() => {});
 await page.waitForSelector('.kc-root', { timeout: 15000 });
 await wait(600);
-await page.locator('[data-tab="ai"]').click();
+await page.locator('[data-tour="ai"]').click();
 await tid('ai-panel').waitFor();
 
 console.log('# offline guidance (default address, nothing listening)');
@@ -209,6 +209,8 @@ const nodesBeforeCancel = (await snap()).nodeCount;
 await tid('ai-generate').click();
 await page.waitForSelector('[data-testid="ai-cancel"]');
 await wait(1200);
+check((await tid('ai-activity').getAttribute('data-busy')) === 'true', 'top-bar AI button shows activity while running');
+check((await tid('ai-log').locator('li').count()) >= 2, 'activity log lists the steps so far');
 await shot('10-before-cancel');
 await tid('ai-cancel').click();
 await page.waitForSelector('[data-testid="ai-cancelled"]', { timeout: 8000 });
@@ -221,11 +223,67 @@ check((await page.locator('.k-ai-hist').count()) >= 3, 'session history lists pr
 await shot('11-final');
 
 console.log('# command: ai.open / Mod+I');
-await page.locator('[data-tab="design"]').click();
+await page.getByRole('button', { name: 'Close assistant' }).click();
 await page.keyboard.press('Control+i');
 await wait(300);
-check((await page.locator('[data-tab="ai"]').getAttribute('aria-selected')) === 'true', 'Ctrl+I opens the AI tab');
+check((await page.locator('.k-assistant').count()) === 1, 'Ctrl+I opens the AI assistant');
 check(await page.evaluate(() => document.activeElement?.hasAttribute('data-ai-prompt')), 'prompt is focused');
+
+console.log('# background run: finishes while the assistant is closed');
+await tid('ai-mode-section').click();
+await tid('ai-prompt').fill('A pricing section with three plans');
+await page.getByRole('button', { name: 'Close assistant' }).click();
+await page.evaluate(async () => {
+  const { useAI } = await import('/src/features/ai/aiStore.ts');
+  void useAI.getState().start();
+});
+await page.waitForSelector('[data-testid="ai-activity"][data-busy="true"]', { timeout: 5000 });
+const toast = page.locator('[data-sonner-toast]', { hasText: 'AI finished' });
+await toast.waitFor({ timeout: 60000 });
+check(true, 'toast reports the finished background run');
+check((await tid('ai-activity').getAttribute('data-busy')) === null, 'activity indicator clears when done');
+await shot('12-background-done');
+await toast.getByRole('button', { name: 'Open AI' }).click();
+await wait(300);
+check((await page.locator('.k-assistant').count()) === 1, 'toast action opens the assistant');
+const logText = await tid('ai-log').textContent();
+check(/Added|Updated/.test(logText) && /Using /.test(logText), 'log records the model used and the outcome');
+
+console.log('# AI motion from the selection bar Animate popover');
+await page.getByRole('button', { name: 'Close assistant' }).click();
+s = await snap();
+const motionTarget = Object.values(s.nodes).find((n) => n.type === 'text' && n.parent && !(n.animations ?? []).length);
+await select([motionTarget.id]);
+await wait(300);
+await page.locator('[data-tour="animate-button"]').click();
+await page.locator('.k-sbar__pop [data-testid="ai-motion-input"]').fill('Bounce in playfully');
+await page.locator('.k-sbar__pop [data-testid="ai-motion-input"]').press('Enter');
+await page.waitForSelector('[data-testid="ai-activity"][data-busy="true"]', { timeout: 5000 });
+await page.waitForSelector('[data-testid="ai-activity"]:not([data-busy])', { timeout: 60000 });
+await wait(300);
+s = await snap();
+check((s.nodes[motionTarget.id].animations ?? []).some((a) => a.presetId === 'ai'), 'popover prompt attaches AI motion to the selected layer');
+check(s.lastAi === true, 'AI motion is one AI undo step');
+check((await page.locator('.k-assistant').count()) === 0, 'assistant stays closed (runs in the background)');
+await page.keyboard.press('Escape');
+
+console.log('# AI motion from the Animate workspace');
+await page.evaluate(async () => {
+  const { setWorkspaceMode } = await import('/src/app/TitleBar.tsx');
+  setWorkspaceMode('animate');
+});
+const target2 = Object.values(s.nodes).find((n) => n.type !== 'text' && n.parent && n.id !== motionTarget.id && !(n.animations ?? []).length && n.type !== 'svg');
+await select([target2.id]);
+await wait(400);
+const panelMotion = page.locator('[data-testid="anim-node"] [data-testid="ai-motion"]');
+check((await panelMotion.count()) === 1, 'Animate inspector offers “Describe a motion”');
+await panelMotion.locator('.k-aimotion__idea').first().click();
+await page.waitForSelector('[data-testid="ai-activity"][data-busy="true"]', { timeout: 5000 });
+await page.waitForSelector('[data-testid="ai-activity"]:not([data-busy])', { timeout: 60000 });
+await wait(400);
+s = await snap();
+check((s.nodes[target2.id].animations ?? []).some((a) => a.presetId === 'ai'), 'idea chip animates the layer in the Animate workspace');
+await shot('13-ai-motion-animate');
 
 console.log(errors.length ? 'errors:\n' + errors.join('\n') : 'no page errors');
 await browser.close();

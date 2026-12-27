@@ -19,11 +19,15 @@ import {
   FileText,
   Check,
   Square,
+  PenTool,
+  Zap,
   HelpCircle,
 } from 'lucide-react';
 import { helpMenuItems } from '@/features/help/helpMenu';
+import { HistoryButton } from '@/features/history/HistoryMenu';
 import { useDoc } from '@/core/store/docStore';
 import { useUI } from '@/core/store/uiStore';
+import { phaseShortLabel, useAI } from '@/features/ai/aiStore';
 import { Button, IconButton, NumberField, Segmented, Tooltip } from '@/ui/primitives';
 import { Dropdown, type MenuEntry } from '@/ui/menu';
 import { LogoMark } from './Logo';
@@ -196,6 +200,63 @@ function ZoomMenu() {
   );
 }
 
+const MODES = [
+  { id: 'design', label: 'Design', icon: <PenTool />, shortcut: 'Alt+1' },
+  { id: 'animate', label: 'Animate', icon: <Zap />, shortcut: 'Alt+2' },
+  { id: 'preview', label: 'Preview', icon: <Eye />, shortcut: 'Alt+3' },
+] as const;
+
+export function setWorkspaceMode(id: 'design' | 'animate' | 'preview') {
+  const ui = useUI.getState();
+  if (id === 'preview') ui.set({ previewOpen: true });
+  else ui.set({ mode: id, previewOpen: false });
+}
+
+/** Design · Animate · Preview — the app's three workspaces. */
+function ModeSwitcher() {
+  const mode = useUI((s) => (s.previewOpen ? 'preview' : s.mode));
+  return (
+    <div className="k-modes" role="tablist" aria-label="Workspace" data-tour="modes">
+      {MODES.map((m) => (
+        <Tooltip key={m.id} content={`${m.label} workspace`} shortcut={m.shortcut} side="bottom">
+          <button role="tab" aria-selected={mode === m.id} data-mode={m.id} data-tour={`mode-${m.id}`} className="k-modes__item" onClick={() => setWorkspaceMode(m.id)}>
+            {m.icon}
+            <span>{m.label}</span>
+          </button>
+        </Tooltip>
+      ))}
+    </div>
+  );
+}
+
+function AssistantButton() {
+  const open = useUI((s) => s.assistantOpen);
+  const status = useAI((s) => s.run.status);
+  const phase = useAI((s) => s.run.phase);
+  const tokens = useAI((s) => (s.run.status === 'running' ? (s.run.progress?.tokens ?? 0) : 0));
+  const warming = useAI((s) => s.warming);
+  const busy = status === 'running';
+  const label = busy ? phaseShortLabel(phase) : 'AI';
+  const tip = busy ? `AI is working: ${phaseShortLabel(phase).toLowerCase()}${tokens ? ` · ${tokens.toLocaleString()} tokens` : ''} — click to watch` : warming ? `Loading ${warming} in the background…` : 'AI assistant';
+  return (
+    <Tooltip content={tip} shortcut={busy ? undefined : 'Mod+I'} side="bottom">
+      <button
+        className="k-titlebar__ai"
+        data-tour="ai"
+        data-testid="ai-activity"
+        data-open={open ? 'true' : undefined}
+        data-busy={busy ? 'true' : undefined}
+        aria-label={busy ? `AI assistant — ${label}` : 'AI assistant'}
+        onClick={() => useUI.getState().set({ assistantOpen: !open })}
+      >
+        {busy ? <span className="k-spinner k-titlebar__ai-spin" aria-hidden /> : <Sparkles />}
+        <span>{label}</span>
+        {!busy && warming && <span className="k-titlebar__ai-warm" aria-hidden />}
+      </button>
+    </Tooltip>
+  );
+}
+
 export function TitleBar() {
   const canUndo = useDoc((s) => s.past.length > 0);
   const canRedo = useDoc((s) => s.future.length > 0);
@@ -220,7 +281,7 @@ export function TitleBar() {
         <Dropdown
           items={appMenu}
           trigger={
-            <button className="k-titlebar__logo k-no-drag" aria-label="Main menu">
+            <button className="k-titlebar__logo k-no-drag" aria-label="Main menu" data-tour="main-menu">
               <LogoMark size={22} />
               <ChevronDown />
             </button>
@@ -234,31 +295,28 @@ export function TitleBar() {
         <PageSwitcher />
       </div>
 
-      <div className="k-titlebar__center">
-        <BreakpointSwitcher />
+      <div className="k-titlebar__center k-no-drag">
+        <ModeSwitcher />
       </div>
 
       <div className="k-titlebar__right k-no-drag">
+        <BreakpointSwitcher />
+        <ZoomMenu />
+        <span className="k-titlebar__sep" />
         <IconButton label="Undo" shortcut="Mod+Z" disabled={!canUndo} onClick={() => useDoc.getState().undo()} tooltipSide="bottom">
           <Undo2 />
         </IconButton>
         <IconButton label="Redo" shortcut="Mod+Shift+Z" disabled={!canRedo} onClick={() => useDoc.getState().redo()} tooltipSide="bottom">
           <Redo2 />
         </IconButton>
-        <ZoomMenu />
-        <span className="k-titlebar__sep" />
+        <HistoryButton />
         <Tooltip content={playing ? 'Stop animations' : 'Play page animations'} shortcut="Shift+Space" side="bottom">
           <button className="k-titlebar__play" data-playing={playing ? 'true' : undefined} onClick={() => runCommand('anim.playAll')}>
             {playing ? <Square /> : <Play />}
           </button>
         </Tooltip>
-        <IconButton label="Ask AI" shortcut="Mod+I" onClick={() => useUI.getState().set({ rightTab: 'ai' })} tooltipSide="bottom">
-          <Sparkles />
-        </IconButton>
-        <Button variant="ghost" icon={<Eye />} onClick={() => useUI.getState().set({ previewOpen: true })}>
-          Preview
-        </Button>
-        <Button variant="primary" icon={<Upload />} onClick={() => useUI.getState().set({ exportOpen: true })}>
+        <AssistantButton />
+        <Button variant="primary" icon={<Upload />} data-tour="export" onClick={() => useUI.getState().set({ exportOpen: true })}>
           Export
         </Button>
       </div>
