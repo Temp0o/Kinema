@@ -71,6 +71,7 @@ export function createElectronPlatform(native: NativeBridge): PlatformAPI {
       minimize: () => native.send('window:minimize'),
       toggleMaximize: () => native.send('window:toggleMaximize'),
       close: () => native.send('window:close'),
+      reload: () => native.send('window:reload'),
       setTheme: (theme) => native.send('window:setTheme', theme),
       platform: native.platform,
       rendererReady: () => native.send('app:renderer-ready'),

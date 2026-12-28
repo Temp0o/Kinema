@@ -141,9 +141,23 @@ function animationReply(user) {
   return JSON.stringify({ animations: list });
 }
 
+// Everything a sloppy model may put in a page that could navigate, reload or break the editor.
+const HOSTILE = `<base href="https://example.invalid/"><meta http-equiv="refresh" content="0;url=index.html"><style>
+.wrap{padding:24px;background:#fff;color:#111}.links{font-size:28px;padding:8px}.field{padding:12px;border:1px solid #999}
+</style>
+<script>location.href='index.html'</script>
+<iframe src="index.html"></iframe>
+<section class="wrap"><p class="links">Go <a href="https://example.com/x" target="_blank">external link</a> or <a href="index.html" target="_top">home link</a> or <a href="">empty link</a> or <a href="#top">hash link</a></p>
+<a class="links" href="index.html" target="_top" onclick="location.reload()">Block link</a>
+<form class="wrap" action="index.html" method="get" target="_top"><input class="field" name="q" placeholder="Search"><input type="submit" class="field" value="Send"><button class="field" type="submit">Submit form</button></form>
+<svg viewBox="0 0 100 40" width="200" height="80"><a href="index.html" target="_top"><rect width="100" height="40" fill="#8b5cf6"/></a></svg>
+<menuitem><b>odd</b></menuitem><textarea><b>a</b><i>b</i></textarea><object data="index.html"></object>
+<p class="links">padding</p><p class="links">padding</p></section>`;
+
 function chooseReply(system, user, model) {
   const sys = system.toLowerCase();
   const u = user.toLowerCase();
+  if (u.includes('__hostile__')) return HOSTILE;
   if (sys.includes('motion designer')) return animationReply(user);
   if (sys.includes('brand and icon designer')) {
     const v = /variant (\d+) of/.exec(user);

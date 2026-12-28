@@ -16,6 +16,7 @@ import { installLayout } from '@/features/layout/layoutUi';
 import { installOnboarding } from '@/features/onboarding/tour';
 
 import { installDesktopIntegration } from '@/features/projects/desktopIntegration';
+import { installSessionRestore } from '@/features/projects/sessionRestore';
 
 import { installArrange } from '@/features/arrange/arrange';
 import { installHistory } from '@/features/history/HistoryMenu';
@@ -28,6 +29,7 @@ const installers: Installer[] = [
   // feature installers are appended here
   installArrange,
   installHistory,
+  installSessionRestore, // before the desktop integration, which may deliver a .kinema file
   installDesktopIntegration,
   installLayout,
   installCanvas,

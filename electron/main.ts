@@ -141,6 +141,35 @@ async function deliverOpenFiles() {
 let rendererReady = false;
 let closeConfirmed = false;
 
+function reloadWindow() {
+  rendererReady = false; // files opened meanwhile wait for the new page
+  win?.webContents.reload();
+}
+
+// A dead renderer leaves an empty window. Reload it (the renderer reopens the project that was open);
+// if it keeps dying, ask instead of looping.
+let crashes: number[] = [];
+async function onRendererGone(reason: string) {
+  rendererReady = false;
+  if (reason === 'clean-exit' || !win || win.isDestroyed()) return;
+  console.error(`[kinema] renderer gone: ${reason}`);
+  const now = Date.now();
+  crashes = [...crashes.filter((t) => now - t < 60_000), now];
+  if (crashes.length > 3) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'error',
+      message: 'Kinema keeps stopping unexpectedly',
+      detail: 'Your projects are saved automatically.',
+      buttons: ['Reload', 'Quit'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 1) return app.quit();
+    crashes = [];
+  }
+  reloadWindow();
+}
+
 function createWindow() {
   const ws = loadWinState();
   win = new BrowserWindow({
@@ -188,6 +217,7 @@ function createWindow() {
   win.webContents.session.setPermissionRequestHandler((_wc, perm, cb) => cb(OK_PERMS.has(perm)));
   win.webContents.session.setPermissionCheckHandler((_wc, perm) => OK_PERMS.has(perm));
   win.webContents.on('will-attach-webview', (e) => e.preventDefault());
+  win.webContents.on('render-process-gone', (_e, d) => void onRendererGone(d.reason));
   win.on('closed', () => {
     win = null;
     rendererReady = false;
@@ -264,6 +294,8 @@ function registerIpc() {
 
   ipc.handle('projects:load', async (_e, id: string) => {
     const main = path.join(projectDir(id), 'project.json');
+    // A save sent just before a window reload must land before the new page reads the project.
+    await writeQueues.get(main);
     // Fall back to the previous good copy if the latest write was corrupted.
     const file = (await readJson(main)) ?? (await readJson(`${main}.bak`));
     if (!file) throw new Error('Project not found or unreadable');
@@ -433,6 +465,7 @@ function registerIpc() {
   ipc.on('window:minimize', () => win?.minimize());
   ipc.on('window:toggleMaximize', () => (win?.isMaximized() ? win.unmaximize() : win?.maximize()));
   ipc.on('window:close', () => win?.close());
+  ipc.on('window:reload', reloadWindow);
   ipc.on('window:setTheme', (_e, theme: 'dark' | 'light') => {
     nativeTheme.themeSource = theme;
     if (process.platform !== 'darwin') win?.setTitleBarOverlay?.({ ...THEME_COLORS[theme], height: 40 });

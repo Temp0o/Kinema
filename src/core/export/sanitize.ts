@@ -179,6 +179,8 @@ export function sanitizeSvgMarkup(svg: string): string {
 const BLOCKED_TAGS = new Set([
   'script', 'style', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'template', 'noscript',
   'frame', 'frameset', 'html', 'head', 'body', 'title', 'applet', 'param', 'slot', 'portal',
+  // obsolete void elements: React refuses to render them with content, which would take the whole page down
+  'menuitem', 'keygen',
 ]);
 
 /** A safe element name for a node tag (falls back when invalid or dangerous). */
