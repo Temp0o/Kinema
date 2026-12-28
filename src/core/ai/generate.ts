@@ -40,6 +40,8 @@ export interface AISettings {
   keepAlive: string;
   /** let reasoning models think (sent only to models with the `thinking` capability) */
   think: boolean;
+  /** start Ollama and load the best model when Kinema opens (default on) */
+  autoStart?: boolean;
 }
 
 export interface AIJob {

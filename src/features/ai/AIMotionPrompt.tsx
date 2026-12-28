@@ -34,7 +34,7 @@ export function AIMotionPrompt({ ids, compact = false }: { ids: NodeId[]; compac
   // The assistant normally checks the connection; do it here too so this works without opening it.
   useEffect(() => {
     const s = useAI.getState();
-    if (s.status === 'unknown' || (s.status !== 'checking' && Date.now() - s.lastChecked > 30_000)) void s.refresh({ quiet: true });
+    if (s.status === 'unknown' || (s.status !== 'checking' && Date.now() - s.lastChecked > 30_000)) void s.connect();
   }, []);
 
   const submit = (prompt = text) => {

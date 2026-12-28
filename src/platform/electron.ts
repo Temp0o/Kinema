@@ -56,6 +56,10 @@ export function createElectronPlatform(native: NativeBridge): PlatformAPI {
         }
       },
     },
+    localAi: {
+      start: () => inv('app:start-ollama'),
+      hardware: () => inv('app:hardware'),
+    },
     files: {
       saveAs: (opts) => inv('files:saveAs', opts),
       saveFolder: (opts) => inv('files:saveFolder', opts),

@@ -4,9 +4,11 @@
  * its outcome, and a session history of prompts.
  */
 import { create } from 'zustand';
+import { toast } from 'sonner';
 import { docApi, useDoc } from '@/core/store/docStore';
 import { currentRootId } from '@/core/store/actions';
 import { useUI } from '@/core/store/uiStore';
+import { platform } from '@/platform';
 import { runCommand } from '@/features/shortcuts/shortcuts';
 import {
   DEFAULT_BASE_URL,
@@ -20,7 +22,7 @@ import {
   showModel,
   version as ollamaVersion,
 } from '@/core/ai/ollama';
-import { TASKS, bestModel, bestOverall, isCloudModel, recommendModels, type AITask, type ModelInfo } from '@/core/ai/recommend';
+import { TASKS, bestModel, bestOverall, isCloudModel, recommendModels, type AITask, type Hardware, type ModelInfo } from '@/core/ai/recommend';
 import { AIError, MODE_TASK, preloadContext, runAIJob, type AIJob, type AIMode, type AIOutcome, type AIPhase, type AIProgress, type AISettings, type SvgVariant } from '@/core/ai/generate';
 import { pageHasContent, type StyleSource } from '@/core/ai/styleContext';
 import { aiLabel, insertSvgNode, svgNodeName } from '@/core/ai/apply';
@@ -108,7 +110,7 @@ const IDLE_RUN: RunState = {
   status: 'idle', mode: null, phase: 'reading', startedAt: 0, endedAt: 0, progress: null, variants: [], chosen: 0, outcome: null, error: null, usedVision: false, job: null, log: [],
 };
 
-export const DEFAULT_SETTINGS: AISettings = { temperature: 0.5, numCtx: 8192, keepAlive: '10m', think: false };
+export const DEFAULT_SETTINGS: AISettings = { temperature: 0.5, numCtx: 8192, keepAlive: '10m', think: false, autoStart: true };
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -139,6 +141,10 @@ interface AIState {
   loadedContext: Record<string, number>;
   /** model being pre-loaded into memory right now */
   warming: string | null;
+  /** this computer (desktop app only) */
+  hardware: Hardware | null;
+  /** Ollama is being started by Kinema */
+  starting: boolean;
 
   settings: AISettings;
   prefs: ModelPrefs;
@@ -158,6 +164,10 @@ interface AIState {
   setSettings: (p: Partial<AISettings>) => void;
   setPrefs: (p: Partial<ModelPrefs>) => void;
   setTaskModel: (task: AITask, model: string) => void;
+  /** Go back to choosing the best installed model automatically. */
+  setAutoModel: (task: AITask) => void;
+  /** Connect; start Ollama if it is installed but not running (and allowed), then load the best model. */
+  connect: (opts?: { force?: boolean }) => Promise<void>;
   /** Refresh which models are loaded in memory. */
   refreshLoaded: () => Promise<void>;
   /** Pre-load a model (or the model for a task) so the next generation starts instantly. */
@@ -174,6 +184,12 @@ interface AIState {
 
 let controller: AbortController | null = null;
 let refreshing: Promise<void> | null = null;
+let connecting: Promise<void> | null = null;
+
+/** Only the standard local address is ours to start; a custom one is managed elsewhere. */
+export function isDefaultServer(baseUrl: string): boolean {
+  return /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):11434$/i.test(baseUrl);
+}
 let histSeq = 1;
 
 function loadedState(list: { name: string; contextLength?: number }[]) {
@@ -191,6 +207,8 @@ export const useAI = create<AIState>()((set, get) => ({
   loaded: [],
   loadedContext: {},
   warming: null,
+  hardware: null,
+  starting: false,
   lastChecked: 0,
 
   settings: load('settings', DEFAULT_SETTINGS),
@@ -262,6 +280,43 @@ export const useAI = create<AIState>()((set, get) => ({
     const prefs = get().prefs;
     get().setPrefs(prefs.single ? { singleModel: model } : { tasks: { ...prefs.tasks, [task]: model } });
     void get().warm(model);
+  },
+
+  setAutoModel(task) {
+    const prefs = get().prefs;
+    get().setPrefs(prefs.single ? { singleModel: undefined } : { tasks: { ...prefs.tasks, [task]: undefined } });
+    void get().warm(task);
+  },
+
+  connect(opts = {}) {
+    connecting ??= (async () => {
+      try {
+        if (platform.localAi && !get().hardware) {
+          const hardware = await platform.localAi.hardware().catch(() => null);
+          if (hardware) set({ hardware });
+        }
+        await get().refresh({ quiet: true });
+        const allowed = opts.force || get().settings.autoStart !== false;
+        if (get().status === 'offline' && allowed && platform.localAi && isDefaultServer(get().baseUrl)) {
+          set({ starting: true });
+          const res = await platform.localAi.start().catch(() => 'failed');
+          if (res !== 'started' && opts.force) toast.error(res === 'not-installed' ? 'Ollama isn’t installed on this computer' : 'Ollama couldn’t be started', { description: 'Get it from ollama.com/download, or open the Ollama app yourself.' });
+          if (res === 'started') {
+            const until = Date.now() + 45_000;
+            while (Date.now() < until && get().starting) {
+              await new Promise((r) => setTimeout(r, 1000));
+              if (await ollamaVersion({ baseUrl: get().baseUrl, timeoutMs: 2000 }).catch(() => null)) break;
+            }
+          }
+          await get().refresh({ quiet: true });
+        }
+      } finally {
+        set({ starting: false });
+        connecting = null;
+      }
+      if (get().settings.autoStart !== false || opts.force) void get().warm(MODE_TASK[get().mode]);
+    })();
+    return connecting;
   },
 
   async refreshLoaded() {
@@ -477,28 +532,29 @@ export function outcomeText(o: AIOutcome): string {
 
 /** The model to use for a task: explicit choice if still installed, else the best recommendation. */
 export function resolveModel(task: AITask): string | null {
-  const { models, prefs } = useAI.getState();
+  const { models, prefs, hardware } = useAI.getState();
   if (!models.length) return null;
   const has = (n?: string) => !!n && models.some((m) => m.name === n);
   if (prefs.single) {
     if (has(prefs.singleModel)) return prefs.singleModel!;
-    return bestOverall(models)?.name ?? null;
+    return bestOverall(models, { hardware })?.name ?? null;
   }
   const chosen = prefs.tasks[task];
   if (has(chosen)) return chosen!;
-  return bestModel(models, task)?.name ?? null;
+  return bestModel(models, task, { hardware })?.name ?? null;
 }
 
 export function useResolvedModel(task: AITask): string | null {
   return useAI((s) => {
     void s.models;
     void s.prefs;
+    void s.hardware;
     return resolveModel(task);
   });
 }
 
 export function rankedFor(task: AITask, wantVision = false) {
-  return recommendModels(useAI.getState().models, task, { wantVision });
+  return recommendModels(useAI.getState().models, task, { wantVision, hardware: useAI.getState().hardware });
 }
 
 export { DEFAULT_BASE_URL, TASKS };

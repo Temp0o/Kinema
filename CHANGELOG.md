@@ -9,6 +9,13 @@ project format.
 
 ## [Unreleased]
 
+### Added (next version)
+
+- **Automatic model choice for this computer.** Kinema detects GPU and system memory and uses the best
+  installed model that runs well here. Pick *Automatic* in the model list to return to it.
+- **AI starts with Kinema.** If Ollama is installed but not running, Kinema starts it in the background
+  and loads the model. Turn it off in the AI settings.
+
 ## [0.2.0-preview.3] - 2026-12-27
 
 ### Fixed

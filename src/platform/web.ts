@@ -180,6 +180,7 @@ export function createWebPlatform(): PlatformAPI {
       },
     },
 
+    localAi: null,
     http: {
       async request(req: HttpRequest, onChunk?: (t: string) => void, signal?: AbortSignal): Promise<HttpResponse> {
         const ctrl = new AbortController();

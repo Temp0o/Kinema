@@ -74,6 +74,11 @@ Open the **AI** tab in the right panel (or press <kbd>Ctrl</kbd>+<kbd>I</kbd>, <
 - **Automatic detection.** Kinema connects to Ollama and lists every installed model. No
   configuration is needed. If you pull a new model while Kinema is open, refresh the model list in
   the AI tab.
+- **Starts by itself.** If Ollama is installed but not running, the desktop app starts it when Kinema
+  opens and loads the best model. Turn off **Start AI with Kinema** in the AI settings to stop this.
+  It only applies to the default address, and Ollama keeps running after you close Kinema.
+- **Automatic model.** Kinema checks this computer's GPU and memory and uses the best installed model
+  that runs well on it, so each PC gets its own choice.
 - **Recommended per task.** Each task (**UI generation**, **edits**, **SVG/logos** and
   **animation**) shows a **Recommended** badge on the installed model that suits it best.
   The recommendation considers model family and size, and whether the model handles code and

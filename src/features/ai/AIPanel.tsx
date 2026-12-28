@@ -38,7 +38,7 @@ import { MODE_TASK } from '@/core/ai/generate';
 import { STYLE_PRESETS, STYLE_SOURCE_LABELS, pageHasContent, type StyleSource } from '@/core/ai/styleContext';
 import { TASK_LABELS, formatBytes, isCloudModel, pullSuggestions, recommendModels } from '@/core/ai/recommend';
 import { currentRootId } from '@/core/store/actions';
-import { useAI, useResolvedModel, type UiMode } from './aiStore';
+import { isDefaultServer, useAI, useResolvedModel, type UiMode } from './aiStore';
 import { LivePreview } from './LivePreview';
 import './ai.css';
 
@@ -79,10 +79,11 @@ function StatusChip() {
   const n = useAI((s) => s.models.filter((m) => !m.capabilities?.includes('embedding') || m.capabilities.includes('completion')).length);
   const version = useAI((s) => s.serverVersion);
   const refresh = useAI((s) => s.refresh);
+  const starting = useAI((s) => s.starting);
   const label =
-    status === 'connected' ? `Connected · ${n} model${n === 1 ? '' : 's'}` : status === 'empty' ? 'No models installed' : status === 'offline' ? 'Ollama not running' : status === 'checking' || status === 'unknown' ? 'Checking…' : 'Connection problem';
+    starting ? 'Starting Ollama…' : status === 'connected' ? `Connected · ${n} model${n === 1 ? '' : 's'}` : status === 'empty' ? 'No models installed' : status === 'offline' ? 'Ollama not running' : status === 'checking' || status === 'unknown' ? 'Checking…' : 'Connection problem';
   return (
-    <div className="k-ai-status" data-status={status} data-testid="ai-status" title={version ? `Ollama ${version}` : undefined}>
+    <div className="k-ai-status" data-status={starting ? 'checking' : status} data-testid="ai-status" title={version ? `Ollama ${version}` : undefined}>
       <span className="k-ai-status__dot" />
       <span>{label}</span>
       <IconButton label="Refresh models" size="sm" onClick={() => void refresh()} data-testid="ai-refresh">
@@ -162,6 +163,15 @@ function SettingsPopover() {
           </span>
           <Switch checked={settings.think} onChange={(v) => setSettings({ think: v })} ariaLabel="Reasoning" />
         </label>
+        {platform.localAi && (
+          <label className="k-ai-switchrow">
+            <span>
+              <span className="k-label" style={{ color: 'var(--text-0)' }}>Start AI with Kinema</span>
+              <span className="k-ai-hint" style={{ display: 'block' }}>Starts Ollama if needed and loads the model, so AI is ready when you are.</span>
+            </span>
+            <Switch checked={settings.autoStart !== false} onChange={(v) => setSettings({ autoStart: v })} ariaLabel="Start AI with Kinema" />
+          </label>
+        )}
         <div className="k-ai-test">
           <Button size="sm" variant="outline" onClick={() => void test()} loading={testing} data-testid="ai-test">
             Test connection
@@ -184,16 +194,20 @@ function ModelPicker() {
   const prefs = useAI((s) => s.prefs);
   const setPrefs = useAI((s) => s.setPrefs);
   const setTaskModel = useAI((s) => s.setTaskModel);
+  const setAutoModel = useAI((s) => s.setAutoModel);
+  const hardware = useAI((s) => s.hardware);
   const refresh = useAI((s) => s.refresh);
   const styleSource = useAI((s) => s.styleSource);
   const current = useResolvedModel(task);
   const [open, setOpen] = useState(false);
   const wantVision = styleSource === 'match' && mode !== 'animate' && mode !== 'svg';
-  const ranked = useMemo(() => recommendModels(models, task, { wantVision }), [models, task, wantVision]);
+  const ranked = useMemo(() => recommendModels(models, task, { wantVision, hardware }), [models, task, wantVision, hardware]);
+  const picked = prefs.single ? prefs.singleModel : prefs.tasks[task];
+  const auto = !picked || !models.some((m) => m.name === picked);
   const top = ranked[0]?.suitable ? ranked[0].name : null;
   const byName = useMemo(() => new Map(models.map((m) => [m.name, m])), [models]);
   const info = current ? byName.get(current) : undefined;
-  const suggestions = useMemo(() => pullSuggestions(models, task), [models, task]);
+  const suggestions = useMemo(() => pullSuggestions(models, task, hardware), [models, task, hardware]);
   const noneSuitable = !ranked.some((r) => r.suitable);
 
   return (
@@ -223,15 +237,34 @@ function ModelPicker() {
           </IconButton>
         </div>
         <div className="k-ai-models" role="listbox">
+          {ranked.length > 0 && (
+            <button
+              role="option"
+              aria-selected={auto}
+              className="k-ai-modelrow"
+              data-selected={auto}
+              data-testid="ai-model-auto"
+              onClick={() => {
+                setAutoModel(task);
+                setOpen(false);
+              }}
+            >
+              <span className="k-ai-modelrow__top">
+                <span className="k-ai-modelrow__name">Automatic</span>
+                {auto && <Check className="k-ai-modelrow__check" />}
+              </span>
+              <span className="k-ai-modelrow__why">{hardware ? 'Always the best model you have for this computer' : 'Always the best model you have installed'}</span>
+            </button>
+          )}
           {ranked.map((r, i) => {
             const m = byName.get(r.name)!;
             return (
               <button
                 key={r.name}
                 role="option"
-                aria-selected={r.name === current}
+                aria-selected={!auto && r.name === current}
                 className="k-ai-modelrow"
-                data-selected={r.name === current}
+                data-selected={!auto && r.name === current}
                 data-testid="ai-model-option"
                 onClick={() => {
                   setTaskModel(task, r.name);
@@ -244,7 +277,7 @@ function ModelPicker() {
                   {m.capabilities?.includes('vision') && <span className="k-badge">Vision</span>}
                   {m.capabilities?.includes('thinking') && <span className="k-badge">Thinking</span>}
                   {isCloudModel(m) && <span className="k-badge">Cloud</span>}
-                  {r.name === current && <Check className="k-ai-modelrow__check" />}
+                  {r.name === current && (auto ? <span className="k-badge">In use</span> : <Check className="k-ai-modelrow__check" />)}
                 </span>
                 <span className="k-ai-modelrow__meta">
                   {[m.parameterSize, formatBytes(m.size), m.quantization].filter(Boolean).join(' · ')}
@@ -259,7 +292,7 @@ function ModelPicker() {
           <span className="k-label" style={{ color: 'var(--text-0)' }}>Use one model for everything</span>
           <Switch
             checked={prefs.single}
-            onChange={(v) => setPrefs({ single: v, singleModel: v ? (current ?? undefined) : prefs.singleModel })}
+            onChange={(v) => setPrefs({ single: v, singleModel: v ? (auto ? undefined : picked) : prefs.singleModel })}
             ariaLabel="Use one model for everything"
           />
         </label>
@@ -298,9 +331,11 @@ function SetupGuide() {
   const err = useAI((s) => s.connectionError);
   const baseUrl = useAI((s) => s.baseUrl);
   const refresh = useAI((s) => s.refresh);
-  if (status === 'connected' || status === 'checking' || status === 'unknown') return null;
+  const starting = useAI((s) => s.starting);
+  const hardware = useAI((s) => s.hardware);
+  if (starting || status === 'connected' || status === 'checking' || status === 'unknown') return null;
   const empty = status === 'empty';
-  const suggestions = pullSuggestions(models);
+  const suggestions = pullSuggestions(models, undefined, hardware);
   const rec = suggestions[0]?.model ?? 'qwen3.5:9b';
   return (
     <div className="k-ai-setup" data-testid="ai-setup">
@@ -323,6 +358,11 @@ function SetupGuide() {
         {!empty && (
           <li>
             <span>Start it</span>
+            {platform.localAi && isDefaultServer(baseUrl) && (
+              <Button size="sm" onClick={() => void useAI.getState().connect({ force: true })} data-testid="ai-start-ollama">
+                Start Ollama
+              </Button>
+            )}
             <div className="k-ai-cmd">
               <code>ollama serve</code>
               <IconButton label="Copy" size="sm" onClick={() => copy('ollama serve')}><Copy /></IconButton>
@@ -615,7 +655,7 @@ export function AIPanel() {
 
   // auto-detect: mount, focus, every 30s while visible
   useEffect(() => {
-    void refresh({ quiet: true });
+    void useAI.getState().connect();
     const onFocus = () => void refresh({ quiet: true });
     window.addEventListener('focus', onFocus);
     const t = setInterval(() => {

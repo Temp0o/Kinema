@@ -61,6 +61,12 @@ export interface PlatformAPI {
     request(req: HttpRequest, onChunk?: (text: string) => void, signal?: AbortSignal): Promise<HttpResponse>;
   };
 
+  /** Desktop only: start the local AI server and describe this computer. */
+  localAi: null | {
+    start(): Promise<'started' | 'not-installed' | 'failed'>;
+    hardware(): Promise<{ ramBytes: number; vramBytes?: number }>;
+  };
+
   files: {
     /** Save a single file. Returns saved path/name or null if cancelled. */
     saveAs(opts: { suggestedName: string; data: Uint8Array | string; filters?: { name: string; extensions: string[] }[] }): Promise<string | null>;

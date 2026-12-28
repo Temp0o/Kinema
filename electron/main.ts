@@ -11,6 +11,7 @@ import { promises as fs, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assetRel, checkHttpUrl, isHtmlEntry, isSafeId, isServableProjectPath, sanitizeFileName, safeJoin, validateOutFiles } from './guards';
+import { hardwareInfo, startOllama } from './localAi';
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 
@@ -361,6 +362,10 @@ function registerIpc() {
       }
     },
   );
+
+  // ─── local AI ─────────────────────────────────────────────────────────────
+  ipc.handle('app:start-ollama', () => startOllama());
+  ipc.handle('app:hardware', () => hardwareInfo());
 
   // ─── files ────────────────────────────────────────────────────────────────
   ipc.handle('files:saveAs', async (_e, opts: { suggestedName: string; data: Uint8Array | string; filters?: { name: string; extensions: string[] }[] }) => {

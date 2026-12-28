@@ -4,6 +4,7 @@
  */
 import { Sparkles, Pencil, Clapperboard } from 'lucide-react';
 import { useUI } from '@/core/store/uiStore';
+import { platform } from '@/platform';
 import { registerCommands } from '@/features/shortcuts/shortcuts';
 import { openAI, useAI } from './aiStore';
 
@@ -17,12 +18,15 @@ export function installAI() {
     if (s.projectId === p.projectId && s.activePageId === p.activePageId && s.editingComponentId === p.editingComponentId && s.route === p.route) return;
     if (useAI.getState().run.status === 'running') useAI.getState().cancel();
   });
+  // Desktop: get the local model ready in the background, once the window has settled.
+  const boot = platform.localAi ? setTimeout(() => void useAI.getState().connect(), 1500) : undefined;
   const offCommands = registerCommands([
     { id: 'ai.open', title: 'Ask AI…', group: 'AI', shortcut: 'Mod+I', icon: <Sparkles />, allowInInput: true, when: inEditor, run: () => openAI(), keywords: ['generate', 'ollama', 'assistant'] },
     { id: 'ai.editSelection', title: 'AI: edit selection', group: 'AI', icon: <Pencil />, when: hasSel, run: () => openAI('edit'), keywords: ['rewrite', 'change', 'restyle'] },
     { id: 'ai.animateSelection', title: 'AI: animate selection', group: 'AI', icon: <Clapperboard />, when: hasSel, run: () => openAI('animate'), keywords: ['motion'] },
   ]);
   return () => {
+    clearTimeout(boot);
     offSwitch();
     offCommands();
   };

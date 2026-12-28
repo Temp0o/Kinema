@@ -47,6 +47,14 @@ export interface RankedModel {
 export interface RecommendOptions {
   /** The run will attach a canvas screenshot (vision models get a bonus). */
   wantVision?: boolean;
+  /** This computer. Without it models are judged on quality alone. */
+  hardware?: Hardware | null;
+}
+
+export interface Hardware {
+  ramBytes: number;
+  /** undefined = no GPU detected */
+  vramBytes?: number;
 }
 
 const EMBED_RE = /(^|[/:_-])(nomic-embed|mxbai-embed|bge|all-minilm|snowflake-arctic-embed|granite-embedding|paraphrase|e5-|gte-|embed)/i;
@@ -121,6 +129,28 @@ function paramsScore(b: number | null): { pts: number; note: string } {
   return { pts: 2, note: `${label} — very large, slow` };
 }
 
+/** Mixture-of-experts models stay usable when part of them runs outside the GPU. */
+const MOE_RE = /a\d+b\b|gpt-oss|qwen3-coder(:|$)|mixtral/i;
+
+/**
+ * How well a model fits this computer. Replaces the generic size score: when a model fits
+ * in GPU memory bigger is simply better; every GB that spills to the CPU slows it down.
+ */
+function hardwareScore(m: ModelInfo, b: number | null, hw: Hardware): { pts: number; note: string; tooBig?: boolean } | null {
+  if (!m.size) return null;
+  const vram = hw.vramBytes ?? 0;
+  const need = m.size * 1.1 + 1.5e9; // weights + context
+  if (need > vram + hw.ramBytes * 0.7) return { pts: -60, note: 'too big for this computer', tooBig: true };
+  const base = paramsScore(b);
+  const quality = b == null || b <= 14.9 ? base.pts : b <= 34 ? 20 : b <= 80 ? 26 : 28;
+  const label = base.note.split(' — ')[0];
+  const note = (t: string) => (label ? `${label} — ${t}` : t);
+  if (need <= vram) return { pts: quality, note: note('fits your GPU') };
+  const spillGb = (need - vram) / 1e9;
+  const slow = Math.min(45, Math.round(spillGb * (MOE_RE.test(m.name) ? 0.8 : 1.6)));
+  return { pts: quality - slow, note: note(!vram ? 'runs on the CPU' : spillGb < 1 ? 'just about fits your GPU' : 'partly on the CPU, slower') };
+}
+
 function quantScore(q: string | undefined): { pts: number; note: string } {
   if (!q) return { pts: 0, note: '' };
   const s = q.toUpperCase();
@@ -139,7 +169,9 @@ export function scoreModel(m: ModelInfo, task: AITask, opts: RecommendOptions = 
   const fam = familyOf(m);
   let score = fam.scores[task];
   const notes: string[] = [fam.label];
-  const p = paramsScore(parseParams(m));
+  const params = parseParams(m);
+  const fit = opts.hardware ? hardwareScore(m, params, opts.hardware) : null;
+  const p = fit ?? paramsScore(params);
   score += p.pts;
   if (p.note) notes.push(p.note);
   const q = quantScore(m.quantization);
@@ -155,7 +187,7 @@ export function scoreModel(m: ModelInfo, task: AITask, opts: RecommendOptions = 
     notes.push(`short context (${m.contextLength})`);
   }
   if (q.note && q.pts !== 0 && q.pts !== 1) notes.push(q.note);
-  return { name: m.name, score, reason: notes.join(' · '), suitable: score >= 30 };
+  return { name: m.name, score, reason: notes.join(' · '), suitable: score >= 30 && !fit?.tooBig };
 }
 
 /** Rank installed models for a task (best first). Embedding-only models are excluded. */
@@ -172,12 +204,12 @@ export function bestModel(models: ModelInfo[], task: AITask, opts: RecommendOpti
 }
 
 /** Best model across all tasks (for "use one model for everything"). */
-export function bestOverall(models: ModelInfo[]): RankedModel | null {
+export function bestOverall(models: ModelInfo[], opts: RecommendOptions = {}): RankedModel | null {
   const totals = new Map<string, number>();
-  for (const t of TASKS) for (const r of recommendModels(models.filter((m) => !isCloudModel(m)), t)) totals.set(r.name, (totals.get(r.name) ?? 0) + r.score);
+  for (const t of TASKS) for (const r of recommendModels(models.filter((m) => !isCloudModel(m)), t, opts)) totals.set(r.name, (totals.get(r.name) ?? 0) + r.score);
   const [name] = [...totals.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
   if (!name) return null;
-  return scoreModel(models.find((m) => m.name === name)!, 'ui');
+  return scoreModel(models.find((m) => m.name === name)!, 'ui', opts);
 }
 
 export interface PullSuggestion {
@@ -196,10 +228,17 @@ export const PULL_SUGGESTIONS: PullSuggestion[] = [
   { model: 'qwen3-coder:30b', why: 'Code specialist for a 24 GB GPU', size: '19 GB', tasks: ['ui', 'edit', 'svg'] },
 ];
 
-/** Suggestions relevant to a task (when no suitable model is installed). */
-export function pullSuggestions(models: ModelInfo[], task?: AITask): PullSuggestion[] {
+/** Suggestions relevant to a task; with `hardware`, only ones this computer can run, best first. */
+export function pullSuggestions(models: ModelInfo[], task?: AITask, hardware?: Hardware | null): PullSuggestion[] {
   const installed = new Set(models.map((m) => m.name));
-  return PULL_SUGGESTIONS.filter((s) => !installed.has(s.model) && (!task || s.tasks.includes(task)));
+  const list = PULL_SUGGESTIONS.filter((s) => !installed.has(s.model) && (!task || s.tasks.includes(task)));
+  if (!hardware) return list;
+  const rank = (s: PullSuggestion) => scoreModel({ name: s.model, size: parseFloat(s.size) * 1e9 }, task ?? 'ui', { hardware })!;
+  return list
+    .map((s) => ({ s, r: rank(s) }))
+    .filter((x) => x.r.score > 0)
+    .sort((a, b) => b.r.score - a.r.score)
+    .map((x) => x.s);
 }
 
 /** "4.7 GB" */
