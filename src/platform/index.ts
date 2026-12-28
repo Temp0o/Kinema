@@ -8,4 +8,4 @@ export const platform: PlatformAPI =
 
 export const isElectron = platform.kind === 'electron';
 
-export type { PlatformAPI, OutFile, PickedFile, HttpRequest, HttpResponse } from './types';
+export type { PlatformAPI, OutFile, PickedFile, HttpRequest, HttpResponse, UpdateStatus, UpdateCheckResult } from './types';

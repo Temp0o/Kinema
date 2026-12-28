@@ -38,7 +38,8 @@ export function startOllama(): Promise<StartResult> {
   if (!plan) return Promise.resolve('not-installed');
   return new Promise((resolve) => {
     try {
-      const child = spawn(plan.file, plan.args, { detached: true, stdio: 'ignore', windowsHide: true });
+      // not our own folder: Windows can't replace a folder a running program works in, which would block updates
+      const child = spawn(plan.file, plan.args, { cwd: os.homedir(), detached: true, stdio: 'ignore', windowsHide: true });
       child.once('error', () => resolve('failed'));
       child.once('spawn', () => {
         child.unref();

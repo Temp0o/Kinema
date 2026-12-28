@@ -9,12 +9,29 @@ project format.
 
 ## [Unreleased]
 
-### Added (next version)
+## [0.2.0-preview.4] - 2026-12-28
 
+### Added
+
+- **In-app updates.** The installed Windows app tells you when a new version is out, downloads it when
+  you ask (usually only the parts that changed) and installs it when you restart. Downloads continue
+  after a dropped connection. See *Help → Check for updates*. Older versions need this one installed by
+  hand once, over the top.
 - **Automatic model choice for this computer.** Kinema detects GPU and system memory and uses the best
   installed model that runs well here. Pick *Automatic* in the model list to return to it.
 - **AI starts with Kinema.** If Ollama is installed but not running, Kinema starts it in the background
   and loads the model. Turn it off in the AI settings.
+- After a crash Kinema reloads and reopens the same project and page.
+
+### Fixed
+
+- Clicking a link, button or form in Preview could load Kinema's start screen inside the preview. In-page
+  links now scroll, page links switch page, and web and mail links open outside Kinema.
+- Clicking a link on the canvas opened the web browser.
+- AI output with `<menuitem>` or `<keygen>` could stop the page from drawing.
+- Opening another project right after closing one could return you to the start screen, and edits made
+  while closing could be lost.
+- The *Reload* button on the error screen did nothing.
 
 ## [0.2.0-preview.3] - 2026-12-27
 

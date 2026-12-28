@@ -79,7 +79,9 @@ done, export clean, standalone HTML/CSS/JS that looks exactly like your canvas.
 **💾 Projects**
 - Autosave, templates, portable `.kinema` project files
 - Asset manager for images, SVG, fonts and video
-- Works offline: fonts are bundled and nothing leaves your machine
+- Works offline: fonts are bundled and your work never leaves your machine. The installed
+  Windows app asks GitHub whether a newer version exists (you can turn that off)
+- Updates itself on Windows: small, resumable downloads that only start when you say so
 
 ## Download and install
 

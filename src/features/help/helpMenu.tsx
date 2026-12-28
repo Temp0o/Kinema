@@ -3,10 +3,11 @@
  * Feature modules can add entries (e.g. the onboarding tour) via registerHelpItem.
  */
 import type { ReactNode } from 'react';
-import { BookOpen, Bug, Cpu, Info, Keyboard } from 'lucide-react';
+import { BookOpen, Bug, Cpu, Info, Keyboard, RefreshCw } from 'lucide-react';
 import { useUI } from '@/core/store/uiStore';
 import { platform } from '@/platform';
 import type { MenuEntry } from '@/ui/menu';
+import { checkForUpdates } from '@/features/updates/updates';
 import pkg from '../../../package.json';
 
 const REPO = 'https://github.com/Temp0o/Kinema';
@@ -34,6 +35,7 @@ export function helpMenuItems(): MenuEntry[] {
     { label: 'Local AI setup (Ollama)', icon: <Cpu />, onSelect: open('/blob/kinema/docs/OLLAMA.md') },
     { label: 'Report a problem', icon: <Bug />, onSelect: open('/issues/new/choose') },
     { type: 'separator' },
+    { label: 'Check for updates…', icon: <RefreshCw />, onSelect: () => void checkForUpdates() },
     { label: `About Kinema ${pkg.version}`, icon: <Info />, onSelect: () => useUI.getState().set({ settingsOpen: true }) },
   ];
 }

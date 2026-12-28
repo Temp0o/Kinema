@@ -10,22 +10,21 @@ import { flushLibrary } from '@/features/library/libraryStore';
 import { sessionRestored } from './sessionRestore';
 import { closeProject, currentProject, importKinemaBytes, openProject, saveCurrent } from './projectService';
 
-async function flushBeforeClose() {
+/** Write everything unsaved to disk. Resolves to false when the open project could not be saved. */
+export async function saveAllWork(): Promise<boolean> {
   // commit an in-progress inline text edit (it commits on blur)
   (document.activeElement as HTMLElement | null)?.blur?.();
   const doc = useDoc.getState();
   if (doc.tx) doc.commitTransaction();
   const st = useDoc.getState();
-  const tasks: Promise<unknown>[] = [flushLibrary().catch(() => {})];
-  if (currentProject() && st.revision !== st.savedRevision) tasks.push(saveCurrent({ silent: true }));
-  await Promise.all(tasks);
+  const dirty = !!currentProject() && st.revision !== st.savedRevision;
+  const [saved] = await Promise.all([dirty ? saveCurrent({ silent: true }) : true, flushLibrary().catch(() => {})]);
+  return saved;
 }
 
 /** Reload the window after saving; the open project comes back (see sessionRestore). */
 export async function reloadApp() {
-  await flushBeforeClose().catch(() => {});
-  const st = useDoc.getState();
-  if (currentProject() && st.revision !== st.savedRevision) {
+  if (!(await saveAllWork().catch(() => false))) {
     toast.error('Could not save your changes', { description: 'The window was not reloaded so nothing is lost. Check disk space or permissions and try again.' });
     return;
   }
@@ -45,7 +44,7 @@ async function openKinemaFile(file: { name: string; data: Uint8Array }) {
 export function installDesktopIntegration() {
   const w = platform.window;
   if (!w) return;
-  const offClose = w.onBeforeClose(flushBeforeClose);
+  const offClose = w.onBeforeClose(async () => void (await saveAllWork()));
   const offOpen = w.onOpenFile((f) => void openKinemaFile(f));
   w.rendererReady();
   return () => {

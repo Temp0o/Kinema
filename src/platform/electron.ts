@@ -2,7 +2,7 @@
  * Renderer-side Electron platform: thin wrapper over the preload bridge
  * (`window.kinemaNative`, see electron/preload.ts).
  */
-import type { HttpRequest, HttpResponse, PlatformAPI } from './types';
+import type { HttpRequest, HttpResponse, PlatformAPI, UpdateStatus } from './types';
 
 export interface NativeBridge {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>;
@@ -82,6 +82,15 @@ export function createElectronPlatform(native: NativeBridge): PlatformAPI {
             .finally(() => native.send('app:ready-to-close'));
         }),
       onOpenFile: (cb) => native.on('app:open-file', (f) => cb(f as { name: string; data: Uint8Array })),
+    },
+    updates: {
+      status: () => inv('update:status'),
+      check: () => inv('update:check'),
+      download: () => inv('update:download'),
+      cancel: () => inv('update:cancel'),
+      restartAndInstall: () => inv('update:install'),
+      openReleasesPage: () => inv('update:releases'),
+      onStatus: (cb) => native.on('update:changed', (s) => cb(s as UpdateStatus)),
     },
     dataLocation: () => inv('app:dataLocation'),
   };

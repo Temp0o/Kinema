@@ -278,6 +278,19 @@ export function createWebPlatform(): PlatformAPI {
 
     window: null,
 
+    // The browser build is updated by whoever hosts it.
+    updates: {
+      status: async () => ({ phase: 'unsupported', reason: 'web' }),
+      check: async () => ({ outcome: 'unsupported' }),
+      download: async () => {},
+      cancel: async () => {},
+      restartAndInstall: async () => {},
+      openReleasesPage: async () => {
+        window.open('https://github.com/Temp0o/Kinema/releases', '_blank', 'noopener');
+      },
+      onStatus: () => () => {},
+    },
+
     async dataLocation() {
       return 'Browser storage (IndexedDB)';
     },

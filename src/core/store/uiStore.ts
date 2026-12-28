@@ -77,7 +77,7 @@ export interface UIState {
   setViewport: (v: Partial<Viewport>) => void;
 }
 
-function loadPref<T>(key: string, fallback: T): T {
+export function loadPref<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem('kinema.' + key);
     return raw == null ? fallback : (JSON.parse(raw) as T);
