@@ -32,7 +32,11 @@ jobs:
           - name: windows
             os: windows-latest
             platform: --win --x64
-            files: release/*.exe
+            # latest.yml and the .blockmap files are what in-app updates read (docs/INSTALL.md#update).
+            files: |
+              release/*.exe
+              release/*.exe.blockmap
+              release/latest.yml
             optional: false
     env:
       # Builds are unsigned for now: don't look for signing identities in the keychain.
@@ -55,6 +59,13 @@ jobs:
 
       - name: Package with electron-builder
         run: npx electron-builder ${{ matrix.platform }} --publish never
+
+      - name: Check the in-app update files
+        if: matrix.name == 'windows'
+        env:
+          TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
+        shell: bash
+        run: node scripts/check-update-files.mjs release "$TAG"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -84,6 +95,8 @@ jobs:
         run: |
           ls -la dist-release
           compgen -G "dist-release/*.exe" > /dev/null || { echo "::error::Windows build missing"; exit 1; }
+          compgen -G "dist-release/*.exe.blockmap" > /dev/null || { echo "::error::Update block map missing"; exit 1; }
+          test -f dist-release/latest.yml || { echo "::error::latest.yml missing: in-app updates would not work"; exit 1; }
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

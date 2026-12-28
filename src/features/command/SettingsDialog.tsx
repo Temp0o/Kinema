@@ -5,7 +5,7 @@ import { Button, Dialog, Segmented, Switch } from '@/ui/primitives';
 import { platform } from '@/platform';
 import { toggleTheme } from '@/features/shortcuts/coreCommands';
 import { startTour } from '@/features/onboarding/tour';
-import pkg from '../../../package.json';
+import { UpdateSettings } from '@/features/updates/UpdateSettings';
 
 export function SettingsDialog() {
   const open = useUI((s) => s.settingsOpen);
@@ -126,8 +126,10 @@ export function SettingsDialog() {
           <div className="k-settings__path">{location}</div>
         </div>
 
+        <UpdateSettings />
+
         <div className="k-settings__group">
-          <h4>About</h4>
+          <h4>Learn</h4>
           <div className="k-settings__row">
             <span>Interactive tour</span>
             <Button
@@ -140,10 +142,6 @@ export function SettingsDialog() {
             >
               Replay tutorial
             </Button>
-          </div>
-          <div className="k-settings__row">
-            <span>Kinema</span>
-            <span className="k-muted">Version {pkg.version}</span>
           </div>
         </div>
       </div>

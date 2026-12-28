@@ -41,9 +41,25 @@ Running log of milestones, key decisions and open issues.
   result drives both Web Animations API previews in the editor and CSS `@keyframes`
   in exports. Rotation uses the standalone `rotate` property so it never fights
   animation `transform`s.
-- **Offline-first.** Fonts (Inter plus 12 design fonts) are bundled, there are no
-  network calls except to the local Ollama, and projects live in
-  `Documents/Kinema/Projects`.
+- **Offline-first.** Fonts (Inter plus 12 design fonts) are bundled, projects
+  live in `Documents/Kinema/Projects`, and there are only two kinds of network calls: to the
+  local Ollama, and to GitHub Releases for updates (installed Windows app only; the
+  automatic check can be turned off, and downloads only start when the user asks).
+- **In-app updates** (`electron/updater*.ts`, `src/features/updates/`) use electron-updater,
+  bundled into `main.cjs` like everything else, with two parts replaced:
+  - *Choosing the release.* The stock GitHub provider only matches releases with the same
+    prerelease name, so it would never offer `0.2.0` to `0.2.0-preview.N`. Ours takes the
+    highest newer version: previews and stable for preview builds, stable only for stable ones.
+    For GitHub, electron-builder always writes `latest.yml`, for previews too.
+  - *Downloading.* `electron/resumableDownload.ts` resumes after drops, stalls, cancels and
+    app restarts. The stock code starts over, cannot detect a stall under Electron, and falls
+    back from a 2 MB differential download to the 120 MB installer on any network error.
+  - The installer is only started from the app's `quit` event, after the save-before-close
+    handshake. `quitAndInstall` would start it first, and it kills the running app.
+  - `electron-updater` is pinned to an exact version because its internals are used. Run
+    `tests/electron/updates.mjs` when changing it.
+  - `nsis.differentialPackage: "store-asar"` was measured and rejected: the minified bundle
+    changes throughout, so updates would grow from about 1.5 MB to 2.9 MB.
 - **Electron security:**
   - `contextIsolation` and a sandboxed preload with channel allow-lists; IPC is only accepted
     from the editor window's top frame; permission prompts are denied (clipboard excepted);

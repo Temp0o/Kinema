@@ -19,6 +19,7 @@ import { installDesktopIntegration } from '@/features/projects/desktopIntegratio
 
 import { installArrange } from '@/features/arrange/arrange';
 import { installHistory } from '@/features/history/HistoryMenu';
+import { installUpdates } from '@/features/updates/updates';
 
 type Cleanup = () => void;
 type Installer = () => Cleanup | void;
@@ -38,6 +39,7 @@ const installers: Installer[] = [
   installAI,
   installAssets,
   installOnboarding,
+  installUpdates,
 ];
 
 export function installFeatureModules(): Cleanup[] {

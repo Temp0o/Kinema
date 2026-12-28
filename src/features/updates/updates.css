@@ -1,0 +1,80 @@
+/* Below the tour (780), dialogs (800) and menus (900); left, because toasts use the right. */
+.k-update {
+  position: fixed;
+  left: 16px;
+  bottom: 48px;
+  z-index: 700;
+  width: 320px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-md);
+  color: var(--text-1);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+}
+.k-update header,
+.k-update footer,
+.k-update__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.k-update header {
+  justify-content: space-between;
+}
+.k-update footer {
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.k-update strong {
+  font-weight: 600;
+  color: var(--text-0);
+}
+.k-update p,
+.k-update__details p {
+  margin: 6px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.k-update__error {
+  color: var(--danger);
+}
+.k-update__close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.k-update__close:hover {
+  background: var(--bg-3);
+  color: var(--text-0);
+}
+.k-update__close svg {
+  width: 14px;
+  height: 14px;
+}
+.k-update__bar {
+  height: 4px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--bg-4);
+}
+.k-update__bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.k-update__details {
+  margin-bottom: 8px;
+}

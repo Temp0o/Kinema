@@ -11,6 +11,7 @@ import { promises as fs, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assetRel, checkHttpUrl, isHtmlEntry, isSafeId, isServableProjectPath, sanitizeFileName, safeJoin, validateOutFiles } from './guards';
+import { registerUpdater } from './updater';
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 
@@ -428,6 +429,9 @@ function registerIpc() {
     if (process.platform !== 'darwin') win?.setTitleBarOverlay?.({ ...THEME_COLORS[theme], height: 40 });
     win?.setBackgroundColor(theme === 'dark' ? '#0d0d12' : '#f4f4f8');
   });
+
+  // ─── in-app updates ───────────────────────────────────────────────────────
+  registerUpdater({ handle: ipc.handle, getWindow: () => win });
 }
 
 // ─── App lifecycle ──────────────────────────────────────────────────────────

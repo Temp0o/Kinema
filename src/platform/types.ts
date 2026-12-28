@@ -28,6 +28,29 @@ export interface PickedFile {
   data: Uint8Array;
 }
 
+/** Why this copy of the app cannot update itself (it then only links to the Releases page). */
+export type UpdateUnsupportedReason = 'web' | 'dev' | 'os' | 'portable' | 'not-installed';
+
+export interface UpdateStatus {
+  phase: 'unsupported' | 'idle' | 'checking' | 'available' | 'downloading' | 'ready';
+  /** Set when phase is `unsupported`. */
+  reason?: UpdateUnsupportedReason;
+  /** The newer version (available / downloading / ready). */
+  version?: string;
+  /** Size of the complete installer in bytes. The real download is usually smaller. */
+  fullSize?: number;
+  /** Bytes received and to receive; known once the download has been planned. */
+  received?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  /** The connection dropped or stalled; the download resumes by itself. */
+  retrying?: boolean;
+  /** Why the last download stopped (phase is back to `available`). */
+  error?: string;
+}
+
+export type UpdateCheckResult = { outcome: 'available' | 'current' | 'busy' | 'unsupported' } | { outcome: 'error'; message: string };
+
 export interface PlatformAPI {
   kind: 'electron' | 'web';
 
@@ -86,6 +109,19 @@ export interface PlatformAPI {
     onBeforeClose(cb: () => Promise<void>): () => void;
     /** A .kinema file was opened from the OS (double-click / Open with). */
     onOpenFile(cb: (file: { name: string; data: Uint8Array }) => void): () => void;
+  };
+
+  /** In-app updates. The renderer only sends intents: it can never supply a URL, path or version. */
+  updates: {
+    status(): Promise<UpdateStatus>;
+    check(): Promise<UpdateCheckResult>;
+    download(): Promise<void>;
+    /** Stops the download; what has been received is kept and reused next time. */
+    cancel(): Promise<void>;
+    /** Close the app (through the normal save-before-close handshake), install, start again. */
+    restartAndInstall(): Promise<void>;
+    openReleasesPage(): Promise<void>;
+    onStatus(cb: (status: UpdateStatus) => void): () => void;
   };
 
   /** Human-readable data location (for settings/about). */

@@ -72,7 +72,8 @@ Also keep these in mind:
   the Electron and the web implementation.
 - **Electron security.** Keep `contextIsolation` and the sandboxed preload with its channel
   allow-lists, guard every file path against traversal, and never enable `nodeIntegration`.
-- **Offline-first.** No network calls except to the user's local Ollama server, and no
+- **Offline-first.** No network calls except to the user's local Ollama server and the update
+  check against GitHub Releases (`electron/updater.ts`), and no
   remote fonts, scripts or telemetry.
 
 ## Branches and commits

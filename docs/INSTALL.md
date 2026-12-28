@@ -52,9 +52,40 @@ or add an exception.
 
 ### Update
 
-Download the newer release and run its installer. It replaces the old version in place. Your
-projects and library are kept because they live in your *Documents* folder, not in the
-install folder. For the portable build, just replace the `.exe`.
+**Installed with the installer:** Kinema updates itself.
+
+1. It asks GitHub for a newer version shortly after starting and every six hours. To check
+   now, use **Help → Check for updates…** or **Settings → Updates**. Automatic checks can be
+   turned off in Settings.
+2. When there is one, a small notice shows its version and size. Nothing is downloaded until
+   you choose **Download**. You can keep working while it downloads.
+3. Then choose **Restart and update**, or just close Kinema later: the update is installed
+   when it closes. Your work is saved first.
+
+Good to know:
+
+- **Downloads are small.** Only the parts that changed are downloaded, typically a few MB
+  instead of the complete installer (about 120 MB). The complete installer is needed when
+  Kinema moves to a new Electron version, or when the copy of the previous installer in
+  `%LOCALAPPDATA%\kinema-updater` is missing.
+- **Slow or unstable connections are fine.** After a dropped connection the download
+  continues by itself where it stopped, also after **Cancel** or restarting Kinema.
+- **Versions up to 0.2.0-preview.3 cannot update themselves.** Install the next version by
+  hand once: run its installer, without uninstalling the old version.
+- **Updates are not code-signed yet**, like the installer. Each download is checked against
+  the sha512 checksum published with the release, over HTTPS, and rejected if it differs. That
+  detects damaged or swapped files, but not someone with access to the Kinema GitHub account.
+  Antivirus software may still block an unsigned installer. If Kinema does not come
+  back after an update, install the new version from the Releases page.
+- If you installed Kinema for all users, Windows asks for administrator rights.
+
+**By hand, or for the portable build:** download the newer release and run its installer,
+which replaces the old version in place, or replace the portable `.exe`. There is no need to
+uninstall. Your projects and library are kept because they live in your *Documents* folder,
+not in the install folder.
+
+The update check only requests public files from GitHub and sends no information about you or
+your projects.
 
 ### Uninstall
 
@@ -227,6 +258,9 @@ OUT=./test-results node tests/e2e/smoke.mjs
 # Electron smoke test against a production build (Linux CI needs xvfb-run)
 npm run build:web && npm run build:electron
 node tests/electron/smoke.mjs
+
+# In-app updates against a local stand-in for GitHub Releases (Linux only)
+node tests/electron/updates.mjs
 ```
 
 The Electron smoke test uses a temporary `KINEMA_DATA_DIR`, so it never touches your real
