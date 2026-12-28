@@ -12,6 +12,7 @@ import { useAssetUrls } from '@/core/assets/assetStore';
 import { Button, IconButton, NumberField, Segmented, Select } from '@/ui/primitives';
 import { compileSiteText } from '@/core/export';
 import { activePageId, openInBrowser, previewOptions, siteTitle } from '@/features/export/exportService';
+import { BOOT_EVENT, guardDocument, isPreviewFrame, resolveLink, scrollToHash, withBootScript } from './frameGuard';
 import './preview.css';
 
 type Device = 'desktop' | 'laptop' | 'tablet' | 'mobile' | 'custom';
@@ -44,6 +45,9 @@ export function externalizeInlineScript(html: string): string {
   });
 }
 
+/** The compiled page as the preview frame gets it (the exported files never contain these changes). */
+const previewHtml = (html: string) => withBootScript(externalizeInlineScript(html));
+
 function compilePage(pageId: string | null): { html: string; file: string } {
   const doc = useDoc.getState().doc;
   const r = compileSiteText(doc, previewOptions({ pageIds: pageId ? [pageId] : undefined, title: siteTitle() }));
@@ -66,7 +70,10 @@ function Preview() {
   const frames = [useRef<HTMLIFrameElement>(null), useRef<HTMLIFrameElement>(null)];
   const activeRef = useRef(0);
   const lastHtml = useRef('');
-  const pending = useRef<{ resetScroll: boolean } | null>(null);
+  const pending = useRef<{ resetScroll: boolean; hash?: string } | null>(null);
+  const pageIdRef = useRef(pageId);
+  pageIdRef.current = pageId;
+  const strays = useRef<number[]>([]);
   const close = useCallback(() => useUI.getState().set({ previewOpen: false }), []);
   useEffect(() => () => void previewBlobs.splice(0).forEach((u) => URL.revokeObjectURL(u)), []);
 
@@ -99,48 +106,60 @@ function Preview() {
     (frame: HTMLIFrameElement) => {
       const doc = frame.contentDocument;
       if (!doc) return;
-      doc.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') close();
-      });
-      doc.addEventListener('click', (e) => {
-        const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-        if (!a) return;
-        const href = a.getAttribute('href') ?? '';
-        if (href.startsWith('#')) return;
-        e.preventDefault();
-        const target = compileSiteText(useDoc.getState().doc, { title: siteTitle() }).pages.find((p) => p.file === href);
-        if (target) {
-          pending.current = { resetScroll: true };
+      const follow = (href: string) => {
+        const site = () => compileSiteText(useDoc.getState().doc, { title: siteTitle() }).pages;
+        const link = resolveLink(href, () => site().map((p) => p.file));
+        if (link.kind === 'scroll') scrollToHash(doc, link.hash);
+        else if (link.kind === 'external') window.open(link.url, '_blank', 'noopener');
+        else if (link.kind === 'page') {
+          const target = site().find((p) => p.file === link.file)!;
+          if (target.id === pageIdRef.current) return scrollToHash(doc, link.hash || '#');
+          pending.current = { resetScroll: true, hash: link.hash };
           setPageId(target.id);
-        } else if (/^(https?:|mailto:)/i.test(href)) window.open(href, '_blank', 'noopener');
-      });
+        }
+      };
+      guardDocument(doc, { follow, escape: close });
     },
     [close],
   );
+  // Stable listeners, so re-adding them on every load is a no-op.
+  const onBoot = useCallback((e: Event) => wire(e.currentTarget as HTMLIFrameElement), [wire]);
+  /** Safety net: a frame that ended up anywhere else gets the preview back (and stays blank if that keeps failing). */
+  const onFrameLoad = useCallback((e: Event) => {
+    const frame = e.currentTarget as HTMLIFrameElement;
+    if (isPreviewFrame(frame)) return;
+    const now = Date.now();
+    strays.current = [...strays.current.filter((t) => now - t < 10_000), now];
+    frame.srcdoc = strays.current.length > 5 ? '' : previewHtml(lastHtml.current);
+  }, []);
 
   const load = useCallback(
-    (html: string, resetScroll: boolean, attempt = 0): void => {
+    (html: string, resetScroll: boolean, hash = '', attempt = 0): void => {
       const front = frames[activeRef.current].current;
       const backIdx = 1 - activeRef.current;
       const back = frames[backIdx].current;
       if (!back) {
         // the dialog portal mounts its content a frame after us
-        if (attempt < 20) requestAnimationFrame(() => html === lastHtml.current && load(html, resetScroll, attempt + 1));
+        if (attempt < 20) requestAnimationFrame(() => html === lastHtml.current && load(html, resetScroll, hash, attempt + 1));
         return;
       }
       const sx = resetScroll ? 0 : (front?.contentWindow?.scrollX ?? 0);
       const sy = resetScroll ? 0 : (front?.contentWindow?.scrollY ?? 0);
+      back.addEventListener(BOOT_EVENT, onBoot);
+      back.addEventListener('load', onFrameLoad);
       back.onload = () => {
+        if (!isPreviewFrame(back)) return; // onFrameLoad is putting the page back
         back.onload = null;
         wire(back);
         back.contentWindow?.scrollTo(sx, sy);
+        if (hash && back.contentDocument) scrollToHash(back.contentDocument, hash);
         activeRef.current = backIdx;
         setActive(backIdx);
       };
-      back.srcdoc = externalizeInlineScript(html);
+      back.srcdoc = previewHtml(html);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [wire],
+    [wire, onBoot, onFrameLoad],
   );
 
   const refresh = useCallback(
@@ -148,10 +167,11 @@ function Preview() {
       const { html, file: f } = compilePage(pageId);
       setFile(f);
       const reset = pending.current?.resetScroll ?? false;
+      const hash = pending.current?.hash;
       pending.current = null;
       if (!force && html === lastHtml.current) return;
       lastHtml.current = html;
-      load(html, reset);
+      load(html, reset, hash);
     },
     [pageId, load],
   );
