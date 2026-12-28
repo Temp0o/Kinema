@@ -78,6 +78,8 @@ export interface PlatformAPI {
     minimize(): void;
     toggleMaximize(): void;
     close(): void;
+    /** Reload the editor window (page-initiated reloads are blocked in Electron). */
+    reload(): void;
     setTheme(theme: 'dark' | 'light'): void;
     platform: string;
     /** Tell the main process the renderer is ready (receives queued .kinema files). */

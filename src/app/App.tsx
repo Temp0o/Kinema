@@ -12,8 +12,10 @@ import { installShortcutDispatcher } from '@/features/shortcuts/shortcuts';
 import { registerCoreCommands } from '@/features/shortcuts/coreCommands';
 import { installSelectionSanitizer } from '@/core/store/actions';
 import { closeProject, installAutosave } from '@/features/projects/projectService';
+import { reloadApp } from '@/features/projects/desktopIntegration';
 import { ErrorBoundary } from '@/ui/ErrorBoundary';
 import { installFeatureModules } from './modules';
+import { installLinkGuard } from './linkGuard';
 import { platform } from '@/platform';
 
 export function App() {
@@ -26,7 +28,7 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    const cleanups = [installShortcutDispatcher(), registerCoreCommands(), installSelectionSanitizer(), installAutosave(), ...installFeatureModules()];
+    const cleanups = [installLinkGuard(), installShortcutDispatcher(), registerCoreCommands(), installSelectionSanitizer(), installAutosave(), ...installFeatureModules()];
     return () => cleanups.forEach((c) => c());
   }, []);
 
@@ -59,7 +61,7 @@ export function App() {
                 <button type="button" className="k-btn" onClick={() => void closeProject().finally(reset)}>
                   Back to projects
                 </button>
-                <button type="button" className="k-btn" onClick={() => location.reload()}>
+                <button type="button" className="k-btn" onClick={() => void reloadApp()}>
                   Reload
                 </button>
               </div>

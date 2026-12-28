@@ -134,6 +134,15 @@ export async function closeProject() {
     }
     // final thumbnail while the canvas is still mounted (never blocks closing for long)
     await Promise.race([saveProjectThumbnailNow(id), new Promise((r) => setTimeout(r, 4000))]);
+    // The editor stays usable while the thumbnail renders: another project may be open by now, or there may be new edits.
+    if (current?.id !== id) return;
+    if (useDoc.getState().tx) useDoc.getState().commitTransaction();
+    if (useDoc.getState().revision !== useDoc.getState().savedRevision && !(await saveCurrent({ silent: true }))) {
+      toast.error('Could not save your changes', { description: 'The project was kept open so nothing is lost. Check disk space or permissions and try again.' });
+      return;
+    }
+    if (autosaveTimer) clearTimeout(autosaveTimer);
+    autosaveTimer = null;
   }
   cancelScheduledThumbnail();
   current = null;

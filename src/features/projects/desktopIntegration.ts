@@ -7,6 +7,7 @@ import { platform } from '@/platform';
 import { useDoc } from '@/core/store/docStore';
 import { useUI } from '@/core/store/uiStore';
 import { flushLibrary } from '@/features/library/libraryStore';
+import { sessionRestored } from './sessionRestore';
 import { closeProject, currentProject, importKinemaBytes, openProject, saveCurrent } from './projectService';
 
 async function flushBeforeClose() {
@@ -20,12 +21,25 @@ async function flushBeforeClose() {
   await Promise.all(tasks);
 }
 
+/** Reload the window after saving; the open project comes back (see sessionRestore). */
+export async function reloadApp() {
+  await flushBeforeClose().catch(() => {});
+  const st = useDoc.getState();
+  if (currentProject() && st.revision !== st.savedRevision) {
+    toast.error('Could not save your changes', { description: 'The window was not reloaded so nothing is lost. Check disk space or permissions and try again.' });
+    return;
+  }
+  if (platform.window) platform.window.reload();
+  else location.reload();
+}
+
 async function openKinemaFile(file: { name: string; data: Uint8Array }) {
+  await sessionRestored();
   const id = await importKinemaBytes(file.data);
   if (!id) return; // importKinemaBytes reports its own errors
   if (useUI.getState().route === 'editor') await closeProject();
   await openProject(id);
-  toast.success(`Opened “${file.name.replace(/\.kinema$/i, '')}”`);
+  if (currentProject()?.id === id) toast.success(`Opened “${file.name.replace(/\.kinema$/i, '')}”`);
 }
 
 export function installDesktopIntegration() {
