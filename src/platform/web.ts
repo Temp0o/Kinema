@@ -67,9 +67,8 @@ function download(name: string, data: Uint8Array | string | Blob, mime = 'applic
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
-  document.body.appendChild(a);
+  // never attached: the editor makes links in the document inert (see app/linkGuard.ts)
   a.click();
-  a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
