@@ -199,8 +199,13 @@ function createWindow() {
     if (isDev && url.startsWith(process.env.VITE_DEV_SERVER_URL!)) return;
     e.preventDefault();
   });
+  // Embedded frames (Preview, template thumbnails) only ever show srcdoc/blob pages; a relative link in
+  // one resolves to our own index.html and would load the app inside the frame.
+  win.webContents.on('will-frame-navigate', (e) => {
+    if (!e.isMainFrame && !/^(about:(srcdoc|blank)([?#]|$)|blob:)/i.test(e.url)) e.preventDefault();
+  });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    if (/^(https?:\/\/|mailto:)/i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
 
