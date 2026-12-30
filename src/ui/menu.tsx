@@ -95,6 +95,11 @@ export function Dropdown({
 }
 
 /** Wrap children with a right-click menu. `items` may be a function evaluated on open. */
+/** Resolved only once the menu mounts, so a function sees the selection the right-click just made. */
+function ContextEntries({ items }: { items: MenuEntry[] | (() => MenuEntry[]) }) {
+  return <>{renderEntries(ContextMenu, typeof items === 'function' ? items() : items)}</>;
+}
+
 export function ContextMenuArea({
   children,
   items,
@@ -111,7 +116,7 @@ export function ContextMenuArea({
       <ContextMenu.Trigger asChild={asChild}>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content className="k-menu" collisionPadding={8}>
-          {renderEntries(ContextMenu, typeof items === 'function' ? items() : items)}
+          <ContextEntries items={items} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>

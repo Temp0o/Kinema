@@ -208,6 +208,35 @@ export function collectAssetRefs(nodes: NodeMap, rootId: NodeId): Set<string> {
   return out;
 }
 
+/** Size properties of a component: they live on the master; an instance only holds a size the user set on it. */
+export const SIZE_PROPS: ReadonlySet<string> = new Set(['width', 'height', 'min-width', 'max-width', 'min-height', 'max-height']);
+
+/**
+ * Instances used to be created with a copy of the master's size, which stopped them following
+ * the master. Drop a size that renders the same as the master's at every breakpoint.
+ */
+function dropCopiedSizes(doc: KDocument) {
+  for (const n of Object.values(doc.nodes)) {
+    if (n.type !== 'instance' || !n.props.componentId) continue;
+    const master = doc.nodes[doc.components[n.props.componentId]?.rootId ?? ''];
+    if (!master) continue;
+    for (const prop of SIZE_PROPS) {
+      let own: string | undefined;
+      let inherited: string | undefined;
+      const copied = doc.breakpoints.every((bp) => {
+        own = n.styles[bp.id]?.[prop] ?? own;
+        inherited = master.styles[bp.id]?.[prop] ?? inherited;
+        return own === undefined || own === inherited;
+      });
+      if (!copied || own === undefined) continue;
+      for (const [bp, map] of Object.entries(n.styles)) {
+        delete map[prop];
+        if (bp !== 'base' && !Object.keys(map).length) delete n.styles[bp];
+      }
+    }
+  }
+}
+
 /** All ids referenced by instances under root (component ids). */
 export function collectComponentRefs(nodes: NodeMap, rootId: NodeId): Set<string> {
   const out = new Set<string>();
@@ -340,6 +369,7 @@ export function repairDocument(doc: KDocument): string[] {
     state.set(cid, 2);
   };
   for (const cid of Object.keys(doc.components)) if (!state.has(cid)) visit(cid);
+  dropCopiedSizes(doc);
 
   if (!doc.pages.length) {
     const { page, root } = createPage('Home');

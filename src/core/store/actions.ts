@@ -3,10 +3,12 @@
  * anything generic (node CRUD, styles, pages, animations) lives here.
  */
 import type { Draft } from 'immer';
+import { toast } from 'sonner';
 import { docApi, useDoc } from './docStore';
 import { uiApi, useUI } from './uiStore';
-import type { BreakpointId, KAnimation, KDocument, KNode, NodeId, NodeProps } from '../model/types';
+import type { BreakpointId, KAnimation, KDocument, KNode, NodeId, NodeProps, StyleMap } from '../model/types';
 import { createNode, createPage, uid } from '../model/factory';
+import { resolveStyles } from '../style/style';
 import {
   cloneSubtree,
   getAncestors,
@@ -93,7 +95,10 @@ export function deleteNodes(ids: NodeId[]) {
   const doc = docApi.doc;
   const roots = new Set([...doc.pages.map((p) => p.rootId), ...Object.values(doc.components).map((c) => c.rootId)]);
   const targets = pruneDescendants(doc.nodes, ids).filter((id) => !roots.has(id) && !doc.nodes[id]?.locked);
-  if (!targets.length) return;
+  if (!targets.length) {
+    if (ids.some((id) => doc.nodes[id]?.locked)) toast('Locked layers can’t be deleted', { description: 'Unlock them first (Ctrl/⌘+Shift+L).' });
+    return;
+  }
   docApi.mutate(targets.length > 1 ? `Delete ${targets.length} layers` : `Delete ${doc.nodes[targets[0]].name}`, (d) => {
     for (const id of targets) removeNode(d as KDocument, id);
   });
@@ -119,12 +124,10 @@ export function duplicateNodes(ids: NodeId[], opts: { offset?: number } = {}): N
       const clone = cloneSubtree(d.nodes as Record<NodeId, KNode>, id);
       const root = clone.nodes[clone.rootId];
       root.name = src.name;
-      const base = root.styles.base;
-      if (base.position === 'absolute' && offset) {
-        const l = parseFloat(base.left ?? '0');
-        const t = parseFloat(base.top ?? '0');
-        if (!Number.isNaN(l)) base.left = `${l + offset}px`;
-        if (!Number.isNaN(t)) base.top = `${t + offset}px`;
+      if (root.styles.base.position === 'absolute' && offset) {
+        root.styles.base.left ??= '0px';
+        root.styles.base.top ??= '0px';
+        shiftPosition(root, offset, offset);
       }
       const idx = d.nodes[src.parent].children.indexOf(id);
       insertSubtree(d as KDocument, clone, src.parent, idx + 1);
@@ -305,12 +308,42 @@ export interface Rect {
   h: number;
 }
 
+/** Margins and flex/grid item properties that stop meaning anything once a layer is placed freely. */
+export const CHILD_FLOW_PROPS = [
+  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline', 'margin-block',
+  'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'justify-self', 'place-self', 'order',
+  'grid-column', 'grid-row', 'grid-area', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
+];
+
+/** Move a positioned node by (dx, dy) on every breakpoint that sets its own left/top. */
+export function shiftPosition(n: { styles: Record<string, StyleMap> }, dx: number, dy: number) {
+  for (const map of Object.values(n.styles)) {
+    const l = parseFloat(map.left ?? '');
+    const t = parseFloat(map.top ?? '');
+    if (!Number.isNaN(l) && map.left!.endsWith('px')) map.left = `${l + dx}px`;
+    if (!Number.isNaN(t) && map.top!.endsWith('px')) map.top = `${t + dy}px`;
+  }
+}
+
+/** Set one property's value per breakpoint, storing only what differs from the wider breakpoint. */
+export function setResponsive(n: Draft<KNode> | KNode, prop: string, values: Partial<Record<BreakpointId, string>>, order: BreakpointId[]) {
+  let inherited: string | undefined;
+  for (const bp of order) {
+    const value = values[bp] ?? inherited;
+    writeStyle(n as Draft<KNode>, bp, prop, bp === order[0] || value !== inherited ? value : null);
+    inherited = value;
+  }
+}
+
+/** Geometry per breakpoint, each rect relative to the shared parent's padding box. */
+export type BreakpointRects = Record<BreakpointId, Record<NodeId, Rect>>;
+
 /**
  * Wrap nodes (sharing a parent) in a new box. If `rects` (positions relative to the
  * shared parent, in px) are given and the children are absolutely positioned, the
  * group is sized to their bounds and children are re-offset into it.
  */
-export function groupNodes(ids: NodeId[], rects?: Record<NodeId, Rect>, name = 'Group'): NodeId | null {
+export function groupNodes(ids: NodeId[], rects?: Record<NodeId, Rect>, name = 'Group', responsive?: BreakpointRects): NodeId | null {
   const doc = docApi.doc;
   const targets = sortByTreeOrder(doc.nodes, pruneDescendants(doc.nodes, ids));
   if (!targets.length) return null;
@@ -326,18 +359,7 @@ export function groupNodes(ids: NodeId[], rects?: Record<NodeId, Rect>, name = '
     insertSubtree(d as KDocument, { rootId: group.id, nodes: { [group.id]: group } }, parentId, lastIdx + 1);
     const g = d.nodes[group.id];
     if (allAbs && rects && targets.every((id) => rects[id])) {
-      const minX = Math.min(...targets.map((id) => rects[id].x));
-      const minY = Math.min(...targets.map((id) => rects[id].y));
-      const maxX = Math.max(...targets.map((id) => rects[id].x + rects[id].w));
-      const maxY = Math.max(...targets.map((id) => rects[id].y + rects[id].h));
-      g.styles.base = { position: 'absolute', left: `${Math.round(minX)}px`, top: `${Math.round(minY)}px`, width: `${Math.round(maxX - minX)}px`, height: `${Math.round(maxY - minY)}px` };
-      for (const id of targets) {
-        const n = d.nodes[id];
-        n.styles.base.left = `${Math.round(rects[id].x - minX)}px`;
-        n.styles.base.top = `${Math.round(rects[id].y - minY)}px`;
-        // responsive overrides of left/top are relative to the old parent; drop them
-        for (const bp of Object.keys(n.styles)) if (bp !== 'base') { delete n.styles[bp].left; delete n.styles[bp].top; }
-      }
+      placeGroup(doc, g, d as KDocument, targets, responsive ?? { base: rects });
     } else {
       g.styles.base = { display: 'flex', 'flex-direction': 'column', gap: '8px' };
     }
@@ -347,8 +369,54 @@ export function groupNodes(ids: NodeId[], rects?: Record<NodeId, Rect>, name = '
   return group.id;
 }
 
+/** Size the group to its layers and re-offset them into it, separately for every breakpoint. */
+function placeGroup(doc: KDocument, g: Draft<KNode>, d: KDocument, targets: NodeId[], rects: BreakpointRects) {
+  const order = doc.breakpoints.map((b) => b.id);
+  const visible = targets.filter((id) => !doc.nodes[id].hidden);
+  const outline = visible.length ? visible : targets;
+  const group: Record<'left' | 'top' | 'width' | 'height', Partial<Record<BreakpointId, string>>> = { left: {}, top: {}, width: {}, height: {} };
+  const child = new Map(targets.map((id) => [id, { left: {} as Record<string, string>, top: {} as Record<string, string>, width: {} as Record<string, string>, height: {} as Record<string, string>, pinW: false, pinH: false }]));
+  for (const bp of order) {
+    const at = rects[bp] ?? rects.base;
+    const boxes = outline.map((id) => at[id] ?? rects.base[id]);
+    const x = Math.round(Math.min(...boxes.map((r) => r.x)));
+    const y = Math.round(Math.min(...boxes.map((r) => r.y)));
+    const w = Math.ceil(Math.max(...boxes.map((r) => r.x + r.w)) - x);
+    const h = Math.ceil(Math.max(...boxes.map((r) => r.y + r.h)) - y);
+    group.left[bp] = `${x}px`;
+    group.top[bp] = `${y}px`;
+    group.width[bp] = `${w}px`;
+    group.height[bp] = `${h}px`;
+    for (const id of targets) {
+      const r = at[id] ?? rects.base[id];
+      const c = child.get(id)!;
+      c.left[bp] = `${Math.round(r.x) - x}px`;
+      c.top[bp] = `${Math.round(r.y) - y}px`;
+      // a percentage size would now be measured against the group instead of the old parent
+      const st = resolveStyles(doc, doc.nodes[id], bp);
+      for (const [prop, size, outer, pin] of [['width', r.w, w, 'pinW'], ['height', r.h, h, 'pinH']] as const) {
+        c[prop][bp] = st[prop]?.includes('%') ? `${Math.round(size)}px` : st[prop] ?? '';
+        if (st[prop]?.endsWith('%') && Math.abs((parseFloat(st[prop]!) / 100) * outer - size) > 1) c[pin] = true;
+      }
+    }
+  }
+  g.styles.base = { position: 'absolute' };
+  for (const [prop, values] of Object.entries(group)) setResponsive(g, prop, values, order);
+  for (const id of targets) {
+    const n = d.nodes[id] as Draft<KNode>;
+    const c = child.get(id)!;
+    setResponsive(n, 'left', c.left, order);
+    setResponsive(n, 'top', c.top, order);
+    if (c.pinW) setResponsive(n, 'width', c.width, order);
+    if (c.pinH) setResponsive(n, 'height', c.height, order);
+  }
+}
+
+/** Where a layer must sit once its group is gone: per-breakpoint left/top/rotate/size (measured by the canvas). */
+export type FreedGeometry = Partial<Record<'left' | 'top' | 'rotate' | 'width' | 'height', Partial<Record<BreakpointId, string>>>>;
+
 /** Replace a group with its children (re-offsetting absolutely positioned children). */
-export function ungroupNodes(ids: NodeId[]) {
+export function ungroupNodes(ids: NodeId[], geometry: Record<NodeId, FreedGeometry> = {}) {
   const doc = docApi.doc;
   const groups = ids.filter((id) => doc.nodes[id]?.children.length && doc.nodes[id]?.parent);
   if (!groups.length) return;
@@ -364,7 +432,13 @@ export function ungroupNodes(ids: NodeId[]) {
       const kids = [...g.children];
       kids.forEach((cid, i) => {
         const c = d.nodes[cid];
-        if (gAbs && c.styles.base.position === 'absolute') {
+        const freed = geometry[cid];
+        if (freed) {
+          for (const map of Object.values(c.styles)) for (const p of [...CHILD_FLOW_PROPS, 'right', 'bottom', 'inset', 'position']) delete map[p];
+          c.styles.base.position = 'absolute';
+          const order = d.breakpoints.map((b) => b.id);
+          for (const [prop, values] of Object.entries(freed)) setResponsive(c, prop, values, order);
+        } else if (gAbs && c.styles.base.position === 'absolute') {
           c.styles.base.left = `${(parseFloat(c.styles.base.left ?? '0') || 0) + gl}px`;
           c.styles.base.top = `${(parseFloat(c.styles.base.top ?? '0') || 0) + gt}px`;
         }
@@ -495,7 +569,7 @@ export function selectAll() {
   const sel = uiApi.state.selection;
   // select siblings of current selection, or top-level children
   const parent = sel.length ? doc.nodes[sel[0]]?.parent ?? root : root;
-  uiApi.state.select((doc.nodes[parent]?.children ?? []).filter((id) => !doc.nodes[id]?.locked));
+  uiApi.state.select((doc.nodes[parent]?.children ?? []).filter((id) => !doc.nodes[id]?.locked && !doc.nodes[id]?.hidden));
 }
 
 /** Keep selection valid after undo/redo/deletes. Installed once at startup. */

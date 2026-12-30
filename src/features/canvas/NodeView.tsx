@@ -8,6 +8,7 @@ import { createContext, memo, useContext, useLayoutEffect, useRef, type CSSPrope
 import { sanitizeRich, sanitizeSvg } from './sanitize';
 import { safeTag, safeUrl } from '@/core/export/sanitize';
 import { attachTextEditor } from './textEditing';
+import { useCanvas } from './canvasStore';
 import { useDoc } from '@/core/store/docStore';
 import { useUI } from '@/core/store/uiStore';
 import { resolveStyles, toReactStyle } from '@/core/style/style';
@@ -66,8 +67,11 @@ export const NodeView = memo(function NodeView({ id }: { id: NodeId }): ReactEle
   const node = useDoc((s) => s.doc.nodes[id]);
   const bp = useUI((s) => s.breakpoint);
   const forced = useUI((s) => (s.forcedState && s.forcedState.id === id ? s.forcedState.state : null));
-  const editingText = useUI((s) => s.editingTextId === id);
   const inst = useContext(InstanceContext);
+  const overriding = useCanvas((s) => (s.instanceEdit?.masterId === id ? s.instanceEdit.instanceId : null));
+  // inside an instance only the double-clicked copy is editable, never every copy of the master
+  const editingHere = useUI((s) => s.editingTextId === id);
+  const editingText = inst ? overriding === inst.instanceId : editingHere;
   const urls = useAssetUrls((s) => s.urls);
   if (!node || node.hidden) return null;
   return <NodeElement node={node} bp={bp} forced={forced} inst={inst} urls={urls} editingText={editingText} />;
@@ -170,7 +174,7 @@ function NodeElement({
     case 'button':
     case 'link': {
       if (node.children.length) return <Tag {...common}>{children}</Tag>;
-      if (editingText && !inst) return <EditableText Tag={Tag} common={common} node={node} html={sanitizeRich(text)} />;
+      if (editingText) return <EditableText Tag={Tag} common={common} node={node} editId={inst?.instanceId ?? node.id} html={sanitizeRich(text)} />;
       return (
         <Tag
           {...common}
@@ -194,15 +198,15 @@ const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'i
  * The DOM is owned by the editor while the session runs (the HTML is only applied
  * on mount), so React never fights the caret.
  */
-function EditableText({ Tag, common, node, html }: { Tag: keyof React.JSX.IntrinsicElements; common: Record<string, unknown>; node: KNode; html: string }) {
+function EditableText({ Tag, common, node, editId, html }: { Tag: keyof React.JSX.IntrinsicElements; common: Record<string, unknown>; node: KNode; editId: NodeId; html: string }) {
   const ref = useRef<HTMLElement>(null);
   const initial = useRef(html);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.innerHTML = initial.current;
-    return attachTextEditor(el, node.id);
-  }, [node.id]);
+    return attachTextEditor(el, editId);
+  }, [editId]);
   const editableProps = { ref, contentEditable: true, suppressContentEditableWarning: true, spellCheck: false, 'data-kediting': 'true' } as Record<string, unknown>;
   if (node.type === 'button') {
     return (

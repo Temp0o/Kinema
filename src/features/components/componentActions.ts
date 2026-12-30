@@ -14,6 +14,8 @@ import { toast } from 'sonner';
 import { docApi, useDoc } from '@/core/store/docStore';
 import { uiApi } from '@/core/store/uiStore';
 import { insertionTarget } from '@/core/store/actions';
+import { platform } from '@/platform';
+import { importFiles } from '@/features/assets/importer';
 import type { KDocument, KNode, NodeId } from '@/core/model/types';
 import { getPageForNode, insertSubtree } from '@/core/model/tree';
 import {
@@ -167,6 +169,19 @@ export function deleteComponent(componentId: string) {
 export function setInstanceTextOverride(instanceId: NodeId, masterNodeId: NodeId, html: string) {
   docApi.mutate('Edit instance text', (d) => setInstanceTextOverrideInDraft(d as KDocument, instanceId, masterNodeId, html), {
     coalesceKey: `inst-text:${instanceId}:${masterNodeId}`,
+  });
+}
+
+/** Give one instance its own picture for an image layer of the component. */
+export async function replaceInstanceImage(instanceId: NodeId, masterNodeId: NodeId) {
+  const [file] = await platform.files.open({ accept: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'image/*'], multiple: false });
+  if (!file) return;
+  const [asset] = await importFiles([file]);
+  if (!asset || asset.kind === 'font' || asset.kind === 'video') return;
+  docApi.mutate('Replace instance image', (d) => {
+    const inst = d.nodes[instanceId];
+    if (!inst) return;
+    ((inst.overrides ??= {})[masterNodeId] ??= {}).src = `asset:${asset.id}`;
   });
 }
 

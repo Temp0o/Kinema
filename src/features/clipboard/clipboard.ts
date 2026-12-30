@@ -15,7 +15,8 @@ import { toast } from 'sonner';
 import type { KAsset, KComponent, KDocument, KNode, NodeId } from '@/core/model/types';
 import { docApi } from '@/core/store/docStore';
 import { uiApi } from '@/core/store/uiStore';
-import { currentRootId, deleteSelection } from '@/core/store/actions';
+import { currentRootId, deleteSelection, shiftPosition } from '@/core/store/actions';
+import { wouldCreateCycle } from '@/features/components/componentModel';
 import { createNode } from '@/core/model/factory';
 import { cloneSubtree, collectAssetRefs, collectComponentRefs, extractSubtree, insertSubtree, pruneDescendants, repairNodeSet, sortByTreeOrder } from '@/core/model/tree';
 import { IMPORT_LIMITS, safeJsonParse } from '@/core/model/safeJson';
@@ -45,6 +46,8 @@ export interface ClipboardPayload {
 }
 
 let internal: ClipboardPayload | null = null;
+/** What the last paste inserted, so pasting the same thing again goes beside it, not inside it. */
+let lastPaste: { of: string; ids: NodeId[] } | null = null;
 
 export function getInternalClipboard() {
   return internal;
@@ -133,11 +136,17 @@ export function copySelection(): boolean {
   const payload = buildPayload(docApi.doc, uiApi.state.selection, uiApi.state.projectId);
   if (!payload) return false;
   internal = payload;
+  lastPaste = null;
   writeSystem(JSON.stringify(payload));
   return true;
 }
 
 export function cutSelection() {
+  const sel = uiApi.state.selection.filter((id) => docApi.doc.nodes[id]);
+  if (sel.length && sel.every((id) => docApi.doc.nodes[id].locked)) {
+    toast('Locked layers can’t be cut', { description: 'Unlock them first (Ctrl/⌘+Shift+L).' });
+    return;
+  }
   if (copySelection()) deleteSelection();
 }
 
@@ -146,8 +155,6 @@ export function cutSelection() {
 interface PasteTarget {
   parentId: NodeId;
   index?: number;
-  /** pasting next to the originals (same parent) → offset copies */
-  besideOriginal: boolean;
 }
 
 function pasteTarget(payload: ClipboardPayload | null): PasteTarget | null {
@@ -156,22 +163,19 @@ function pasteTarget(payload: ClipboardPayload | null): PasteTarget | null {
   if (!root) return null;
   const sel = uiApi.state.selection.filter((id) => doc.nodes[id]);
   const copied = new Set(payload?.roots ?? []);
+  // the previous paste of this clipboard is still selected: add another sibling
+  const again = !!payload && lastPaste?.of === payload.roots.join() && sel.length === lastPaste.ids.length && sel.every((id) => lastPaste!.ids.includes(id));
   if (sel.length === 1) {
     const n = doc.nodes[sel[0]];
-    if (isDropContainer(n) && !copied.has(n.id)) return { parentId: n.id, besideOriginal: false };
-    if (n.parent) {
-      const p = doc.nodes[n.parent];
-      return { parentId: n.parent, index: p.children.indexOf(n.id) + 1, besideOriginal: !!payload?.roots.some((r) => payload.parents[r] === n.parent) };
-    }
+    if (isDropContainer(n) && !copied.has(n.id) && !again) return { parentId: n.id };
+    if (n.parent) return { parentId: n.parent, index: doc.nodes[n.parent].children.indexOf(n.id) + 1 };
   }
   if (sel.length > 1) {
     const last = sortByTreeOrder(doc.nodes, sel).pop()!;
     const n = doc.nodes[last];
-    if (n.parent) {
-      return { parentId: n.parent, index: doc.nodes[n.parent].children.indexOf(last) + 1, besideOriginal: !!payload?.roots.some((r) => payload.parents[r] === n.parent) };
-    }
+    if (n.parent) return { parentId: n.parent, index: doc.nodes[n.parent].children.indexOf(last) + 1 };
   }
-  return { parentId: root, besideOriginal: !!payload?.roots.some((r) => payload.parents[r] === root) };
+  return { parentId: root };
 }
 
 /** Center of the visible part of a container, in the container's padding-box coords. */
@@ -223,17 +227,20 @@ function insertSubtrees(
       continue;
     }
     if (st.position === 'absolute' || st.position === 'fixed') {
-      let l = parsePx(resolveStyles(doc, root, bp).left) ?? 0;
-      let t = parsePx(resolveStyles(doc, root, bp).top) ?? 0;
-      if (target.besideOriginal) {
-        let guard = 0;
-        while (occupied.has(`${l}:${t}`) && guard++ < 50) {
-          l += 16;
-          t += 16;
-        }
+      const l0 = parsePx(resolveStyles(doc, root, bp).left) ?? 0;
+      const t0 = parsePx(resolveStyles(doc, root, bp).top) ?? 0;
+      let l = l0;
+      let t = t0;
+      let guard = 0;
+      while (occupied.has(`${l}:${t}`) && guard++ < 50) {
+        l += 16;
+        t += 16;
       }
       occupied.add(`${l}:${t}`);
-      placeAbsolute(root, bp, l, t);
+      // shift every breakpoint alike so a responsive layout survives the paste
+      st.left ??= `${l0}px`;
+      st.top ??= `${t0}px`;
+      shiftPosition(root, l - l0, t - t0);
     } else {
       const w = s.size?.w ?? parsePx(st.width) ?? 200;
       const h = s.size?.h ?? parsePx(st.height) ?? 60;
@@ -296,6 +303,14 @@ export async function pastePayload(payload: ClipboardPayload) {
   }
 
   const subs = payload.roots.filter((r) => payload.nodes[r]).map((r) => cloneSubtree(payload.nodes, r));
+  const host = {
+    nodes: Object.assign({}, doc.nodes, ...compAdds.map((c) => c.nodes)) as Record<NodeId, KNode>,
+    components: Object.assign({}, doc.components, ...compAdds.map((c) => ({ [c.comp.id]: c.comp }))) as KDocument['components'],
+  };
+  if (subs.some((s) => [...collectComponentRefs(s.nodes, s.rootId)].some((cid) => wouldCreateCycle(host, cid, target.parentId)))) {
+    toast.error('A component can’t contain an instance of itself');
+    return;
+  }
   insertSubtrees(subs, subs.length > 1 ? `Paste ${subs.length} layers` : 'Paste', target, (d) => {
     for (const a of add) d.assets[a.id] = a;
     for (const c of compAdds) {
@@ -304,6 +319,7 @@ export async function pastePayload(payload: ClipboardPayload) {
       d.components[c.comp.id] = c.comp;
     }
   });
+  lastPaste = { of: payload.roots.join(), ids: subs.map((s) => s.rootId) };
   const projectId = uiApi.state.projectId;
   if (projectId) for (const a of add) void ensureAssetUrl(projectId, a).catch(() => {});
   if (missing) toast.warning(`${missing} asset${missing > 1 ? 's are' : ' is'} missing in this project`, { description: 'References were kept; re-import the files to display them.' });

@@ -2,7 +2,7 @@
  * Canvas feature installer: commands (zoom, tools, nudge, grid, layers),
  * clipboard, Space-to-pan, image tool, Enter-to-edit text.
  */
-import { Grid3x3, Hand, ImageIcon, Magnet, Maximize, MousePointer2, Square, Type, ZoomIn, ZoomOut, Group, Eye, Lock, CornerLeftUp, Scan } from 'lucide-react';
+import { Grid3x3, Hand, ImageIcon, Magnet, Maximize, MousePointer2, Square, Type, ZoomIn, ZoomOut, Group, Ungroup, Eye, Lock, CornerLeftUp, Scan } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUI, uiApi, savePref } from '@/core/store/uiStore';
 import { insertionTarget, selectParent } from '@/core/store/actions';
@@ -12,7 +12,7 @@ import { importAndInsertFiles } from '@/features/assets/importer';
 import { installClipboard } from '@/features/clipboard/clipboard';
 import { useCanvas } from './canvasStore';
 import { zoomStep, zoomTo, zoomToFit, zoomToSelection } from './viewport';
-import { groupSelection, nudge, toggleHidden, toggleLocked } from './canvasActions';
+import { groupSelection, nudge, toggleHidden, toggleLocked, ungroupSelection } from './canvasActions';
 import { editSelectedText, endGesture, gestureActive } from './interactions';
 import { installTextEditGuards } from './textEditing';
 import { elementFor, viewportEl, screenToWorld, worldRectOf } from './measure';
@@ -103,6 +103,7 @@ export function installCanvas(): () => void {
     { id: 'tool.image', title: 'Insert image…', group: 'Tools', shortcut: 'I', icon: <ImageIcon />, when: notEditing, run: () => setTool('image') },
     // geometry-aware grouping replaces the structural core command
     { id: 'arrange.group', title: 'Group selection', group: 'Arrange', shortcut: 'Mod+G', icon: <Group />, when: hasSel, run: () => void groupSelection() },
+    { id: 'arrange.ungroup', title: 'Ungroup', group: 'Arrange', shortcut: 'Mod+Shift+G', icon: <Ungroup />, when: hasSel, run: ungroupSelection },
     { id: 'layer.toggleHidden', title: 'Hide / show selection', group: 'Layers', shortcut: 'Mod+Shift+H', icon: <Eye />, when: hasSel, run: () => toggleHidden() },
     { id: 'layer.toggleLock', title: 'Lock / unlock selection', group: 'Layers', shortcut: 'Mod+Shift+L', icon: <Lock />, when: hasSel, run: () => toggleLocked() },
     { id: 'select.parent', title: 'Select parent', group: 'Selection', shortcut: 'Shift+Enter', icon: <CornerLeftUp />, when: hasSel, run: selectParent },
