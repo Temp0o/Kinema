@@ -117,4 +117,9 @@ export function registerUpdater(deps: {
   app.on('quit', (_e, exitCode) => {
     if (exitCode === 0 && status.phase === 'ready') updater?.install(true, restartAfterInstall);
   });
+
+  return {
+    /** The window stayed open after all (unsaved work): a later quit must not restart the app. */
+    installPostponed: () => void (restartAfterInstall = false),
+  };
 }

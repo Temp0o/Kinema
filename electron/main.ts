@@ -104,6 +104,7 @@ async function deliverOpenFiles() {
 }
 let rendererReady = false;
 let closeConfirmed = false;
+let installPostponed = () => {};
 
 // ─── Messages about files that could not be read ──────────────────────────────
 const pendingNotices: Notice[] = [];
@@ -219,7 +220,7 @@ function createWindow() {
     const target = win;
     void (async () => {
       const saved = await askToSave(target);
-      if (!saved && !(await confirmDiscard(target, saved === null))) return;
+      if (!saved && !(await confirmDiscard(target, saved === null))) return installPostponed();
       closeConfirmed = true;
       target.close();
     })().finally(() => (closing = false));
@@ -461,7 +462,7 @@ function registerIpc() {
   });
 
   // ─── in-app updates ───────────────────────────────────────────────────────
-  registerUpdater({ handle: ipc.handle, getWindow: () => win });
+  installPostponed = registerUpdater({ handle: ipc.handle, getWindow: () => win }).installPostponed;
 }
 
 // ─── App lifecycle ──────────────────────────────────────────────────────────
