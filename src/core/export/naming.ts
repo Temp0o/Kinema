@@ -90,7 +90,8 @@ export class FileNamer {
     for (const r of reserved) this.used.add(r.toLowerCase());
   }
   take(base: string, ext: string): string {
-    const b = base || 'file';
+    // Windows can't create "con.html", "aux.png", …
+    const b = /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(base) ? `${base}-page` : base || 'file';
     let name = `${b}${ext}`;
     let n = 2;
     while (this.used.has(name.toLowerCase())) name = `${b}-${n++}${ext}`;

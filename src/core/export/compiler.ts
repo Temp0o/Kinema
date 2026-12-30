@@ -687,6 +687,10 @@ class HtmlWriter {
     // The HTML parser closes a <p> at the first block-level child (<p><div>…</div></p> becomes <p></p><div>…),
     // which would make the exported page differ from the canvas. Containers keep their layout as a <div>.
     if (tag === 'p' && el.children.length) return 'div';
+    // Likewise it drops a form, link or button nested in one of its own kind, spilling the content outside.
+    if (tag === 'form' || tag === 'a' || tag === 'button') {
+      for (let p = el.parent; p; p = p.parent) if (safeTag(p.node.tag, DEFAULT_TAGS[p.node.type]) === tag) return tag === 'form' ? 'div' : 'span';
+    }
     return tag;
   }
 

@@ -32,7 +32,7 @@ async function finish(item: LibraryItem | null) {
     toast.error('Could not save to your library');
     return null;
   }
-  await addItem(item);
+  if (!(await addItem(item))) return null; // the load error was already shown
   toast.success(`Saved “${item.name}” to your library`, { action: { label: 'View', onClick: () => showInLibrary(item.id) } });
   return item;
 }
@@ -156,7 +156,7 @@ export function registerLibraryCommands() {
       when: () => inEditor() && !!singleSel(),
       run: saveStyleToLibrary,
     },
-    { id: 'library.open', title: 'Open library', group: 'Library', icon: <ComponentIcon />, when: inEditor, run: () => showInLibrary() },
+    { id: 'library.open', title: 'Open My library', group: 'Library', keywords: ['saved', 'personal'], icon: <ComponentIcon />, when: inEditor, run: () => showInLibrary() },
     { id: 'library.import', title: 'Import library pack…', group: 'Library', icon: <FileUp />, run: () => void importPackFromPicker() },
   ];
   return registerCommands(cmds);

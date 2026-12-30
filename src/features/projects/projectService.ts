@@ -51,7 +51,7 @@ export async function openProject(id: string) {
     file = await platform.projects.load(id);
   } catch (err) {
     console.error(err);
-    toast.error('Could not open project', { description: 'The project file is missing or unreadable.' });
+    toast.error('Could not open project', { description: (err as Error).message });
     return;
   }
   // flush whatever was open before

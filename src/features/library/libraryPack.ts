@@ -70,6 +70,7 @@ export async function exportItems(ids: string[], suggestedName = 'Kinema library
 export async function importPackBytes(data: Uint8Array): Promise<{ added: number; skipped: number } | null> {
   try {
     await ensureLibraryLoaded();
+    if (!useLibrary.getState().loaded) return null; // importing would save over the unread file
     const { items, folders } = await unpackLibrary(data);
     const res = mergeIntoLibrary(items, folders);
     toast.success(res.added ? `Imported ${res.added} item${res.added === 1 ? '' : 's'}` : 'Nothing new to import', {

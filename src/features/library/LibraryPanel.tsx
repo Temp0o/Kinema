@@ -29,9 +29,9 @@ import { startDrag, endDrag } from '@/core/dnd';
 import type { KAnimation, KNode, LibraryItem, LibraryItemKind, StyleMap } from '@/core/model/types';
 import { Button, Dialog, IconButton, TextInput } from '@/ui/primitives';
 import { ContextMenuArea, Dropdown, type MenuEntry } from '@/ui/menu';
-import { buildInstanceSubtree, deleteComponent, editComponent, insertInstance, renameComponent } from '@/features/components/componentActions';
+import { buildInstanceSubtree, deleteComponent, editComponent, renameComponent } from '@/features/components/componentActions';
 import { listInstances } from '@/features/components/componentModel';
-import { buildItemNodes, freshAnimation, itemSizeHint, useLibraryItem } from './libraryItems';
+import { buildItemNodes, freshAnimation, insertProjectComponent, itemSizeHint, useLibraryItem } from './libraryItems';
 import {
   KIND_LABEL,
   createFolder,
@@ -472,7 +472,7 @@ export function LibraryPanel() {
               {compList.map((c) => {
                 const n = listInstances(nodes, c.id).length;
                 const cMenu: MenuEntry[] = [
-                  { label: 'Insert instance', icon: <Plus />, onSelect: () => void insertInstance(c.id) },
+                  { label: 'Insert instance', icon: <Plus />, onSelect: () => void insertProjectComponent(c.id, `Insert “${c.name}”`) },
                   { label: 'Edit component', icon: <PenLine />, onSelect: () => editComponent(c.id, { selectRoot: true }) },
                   { label: 'Rename…', onSelect: () => setRenamingComp(c.id) },
                   { label: 'Save to library…', icon: <BookMarked />, onSelect: () => saveComponentToLibrary(c.id) },
@@ -488,8 +488,8 @@ export function LibraryPanel() {
                       data-component-id={c.id}
                       onDragStart={(e) => startDrag(e, { type: 'nodes', label: c.name, build: () => buildInstanceSubtree(c.id) })}
                       onDragEnd={endDrag}
-                      onClick={() => insertInstance(c.id)}
-                      onKeyDown={(e) => e.key === 'Enter' && insertInstance(c.id)}
+                      onClick={() => insertProjectComponent(c.id, `Insert “${c.name}”`)}
+                      onKeyDown={(e) => e.key === 'Enter' && insertProjectComponent(c.id, `Insert “${c.name}”`)}
                       title="Click to insert an instance, or drag onto the canvas"
                     >
                       <span className="k-lcomp__diamond">◆</span>

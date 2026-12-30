@@ -85,7 +85,7 @@ export function resolveFonts(doc: KDocument, usage: FontUsage): ResolvedFonts {
   const assets = new Map<string, KAsset>();
   const fontAssets = Object.values(doc.assets).filter((a) => a.kind === 'font' && a.fontFamily);
   for (const name of names) {
-    const lower = name.replace(/['"]/g, '').trim().toLowerCase();
+    const lower = name.trim().replace(/^(['"])(.*)\1$/, '$2').toLowerCase(); // keeps the apostrophe of "My Font's"
     let matched = false;
     for (const a of fontAssets) {
       if (a.fontFamily!.toLowerCase() === lower) {

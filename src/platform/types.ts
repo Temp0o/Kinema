@@ -113,8 +113,10 @@ export interface PlatformAPI {
     platform: string;
     /** Tell the main process the renderer is ready (receives queued .kinema files). */
     rendererReady(): void;
-    /** Called before the window closes; resolve when it is safe to close. */
-    onBeforeClose(cb: () => Promise<void>): () => void;
+    /** Called before the window closes; resolve false when work could not be saved (the person is then asked). */
+    onBeforeClose(cb: () => Promise<boolean>): () => void;
+    /** Something about the stored files the person should know (damaged, restored, unreadable). */
+    onNotice(cb: (notice: { title: string; detail: string }) => void): () => void;
     /** A .kinema file was opened from the OS (double-click / Open with). */
     onOpenFile(cb: (file: { name: string; data: Uint8Array }) => void): () => void;
   };
