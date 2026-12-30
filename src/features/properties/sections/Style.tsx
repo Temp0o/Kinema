@@ -36,7 +36,9 @@ import { defaultGradient, type GradientType } from '@/ui/color/gradient';
 import { fmtNum } from '@/ui/color/cssValue';
 import { FontPicker, supportedWeights, WEIGHT_NAMES } from '../FontPicker';
 import { AlignGrid, LengthField, PropRow, SubHead, STATE_LABELS } from '../controls';
-import { applyPatch, offValue, readDerived, readProp, setProp, type Scope } from '../scope';
+import { applyPatch, nudge, offValue, readDerived, readProp, setProp, setTypedProp, type Scope } from '../scope';
+import { nudgeOpacity } from './Layout';
+import { isValidCssValue } from '@/core/style/style';
 import { fillPatch, parseFill, BG_PROPS, unwrapUrl, type FillModel, type FillType } from '../lib/background';
 import { BORDER_PROPS, BORDER_STYLES, borderPatch, radiusPatch, readBorder, readRadius, summarizeBorder, CORNERS, type Quad } from '../lib/box';
 import { FILTER_DEFS, filterDef, getFilterValue, isSimpleTransform, parseFilters, parseTransition, readScaleTranslate, serializeFilters, serializeTransition, setFilterValue, TRANSITION_PRESETS, transitionPresetOf, type TransitionModel } from '../lib/effects';
@@ -257,7 +259,7 @@ export function FillEditor({ scope }: { scope: Scope }) {
       </PropRow>
       {fill.mixed && !pending && <div className="k-hint">Mixed fills — choose a type to apply one fill to all.</div>}
       {type === 'solid' && (
-        <ColorField value={f.color ?? ''} onChange={(v, o) => update((x) => ({ ...x, type: 'solid', color: v }), o?.final ?? true)} ariaLabel="Fill color" />
+        <ColorField value={f.color ?? ''} onChange={(v, o) => update((x) => ({ ...x, type: 'solid', color: v }), o?.final ?? true)} onClear={() => setType('none')} ariaLabel="Fill color" />
       )}
       {(type === 'linear' || type === 'radial' || type === 'conic') && f.gradient && (
         <>
@@ -338,6 +340,10 @@ export function BorderSection({ scope }: { scope: Scope }) {
 
   const radiusNum = (v: string) => (v ? parseFloat(v) : 0);
   const writeRadius = (q: Quad, final: boolean) => applyPatch(scope, radiusPatch(q), { final, label: 'Change radius' });
+  const nudgeRadius = (delta: number, final: boolean, corners: number[]) =>
+    nudge(scope, delta, final, 'Change radius', (m) =>
+      radiusPatch(readRadius(m).map((v, i) => (corners.includes(i) && /^$|px$|^0$/.test(v) ? `${fmtNum(Math.max(0, (parseFloat(v) || 0) + delta))}px` : v || '0')) as Quad),
+    );
 
   return (
     <Section
@@ -371,7 +377,10 @@ export function BorderSection({ scope }: { scope: Scope }) {
                 </div>
               ) : (
                 <div className="k-grid2">
-                  <NumberField label="W" labelTitle="Border width" value={border.mixed ? null : Math.max(...b.widths)} mixed={border.mixed} min={0} onChange={(n, o) => writeBorder((c) => ({ ...c, widths: [n, n, n, n] }), o.final)} />
+                  <NumberField label="W" labelTitle="Border width" value={border.mixed ? null : Math.max(...b.widths)} mixed={border.mixed} min={0} onChange={(n, o) => writeBorder((c) => ({ ...c, widths: [n, n, n, n] }), o.final)} onNudge={(d, o) => nudge(scope, d, o.final, 'Change border', (m) => {
+                    const c = summarizeBorder(readBorder(m));
+                    return c && borderPatch({ ...c, widths: c.widths.map((w) => Math.max(0, w + d)) as typeof c.widths }, explicitNone);
+                  })} />
                   <Select value={b.style} onChange={(v) => writeBorder((c) => ({ ...c, style: v }))} options={BORDER_STYLES.filter((s) => s !== 'none').map((s) => ({ value: s, label: s }))} ariaLabel="Border style" />
                 </div>
               )}
@@ -397,6 +406,8 @@ export function BorderSection({ scope }: { scope: Scope }) {
                   label={s}
                   labelTitle={CORNERS[i]}
                   value={radiusNum(radius.value[i])}
+                  mixed={radius.mixed}
+                  onNudge={(d, o) => nudgeRadius(d, o.final, [i])}
                   min={0}
                   onChange={(n, o) => writeRadius(radius.value.map((r, j) => (j === i ? `${fmtNum(n)}px` : r || '0')) as Quad, o.final)}
                 />
@@ -411,7 +422,8 @@ export function BorderSection({ scope }: { scope: Scope }) {
               mixed={radius.mixed}
               min={0}
               onChange={(n, o) => writeRadius([`${fmtNum(n)}px`, `${fmtNum(n)}px`, `${fmtNum(n)}px`, `${fmtNum(n)}px`], o.final)}
-              onRawCommit={(raw) => writeRadius([raw, raw, raw, raw], true)}
+              onRawCommit={(raw) => (isValidCssValue('border-radius', raw) ? writeRadius([raw, raw, raw, raw], true) : setTypedProp(scope, 'border-radius', raw))}
+              onNudge={(d, o) => nudgeRadius(d, o.final, [0, 1, 2, 3])}
             />
           )}
           <IconButton label={corners ? 'Same radius on all corners' : 'Individual corners'} size="sm" active={corners} onClick={() => setCorners((v) => !v)}>
@@ -523,21 +535,26 @@ export function StateAppearanceSection({ scope }: { scope: Scope }) {
       },
       { final, label: 'Change transform' },
     );
+  const nudgeMove = (dx: number, dy: number, final: boolean) =>
+    nudge(scope, dx || dy, final, 'Change transform', (m) => {
+      const cur = readScaleTranslate(m);
+      return { translate: `${fmtNum(cur.tx + dx)}px ${fmtNum(cur.ty + dy)}px` };
+    });
   return (
     <Section title={`Appearance · ${STATE_LABELS[scope.state!]}`} id="dp-state-appearance">
       <PropRow scope={scope} props={['opacity']} label="Opacity">
         <div className="k-dp-slider">
           <Slider value={opacity.value} min={0} max={100} onChange={(n, o) => setProp(scope, 'opacity', fmtNum(n / 100, 3), { final: o.final })} ariaLabel="Opacity" />
-          <NumberField value={opacity.mixed ? null : opacity.value} mixed={opacity.mixed} min={0} max={100} suffix="%" precision={0} onChange={(n, o) => setProp(scope, 'opacity', fmtNum(n / 100, 3), { final: o.final })} />
+          <NumberField value={opacity.mixed ? null : opacity.value} mixed={opacity.mixed} min={0} max={100} suffix="%" precision={0} onChange={(n, o) => setProp(scope, 'opacity', fmtNum(n / 100, 3), { final: o.final })} onNudge={(d, o) => nudgeOpacity(scope, d, o.final)} />
         </div>
       </PropRow>
       <PropRow scope={scope} props={['scale', 'transform']} label="Scale">
-        <NumberField label="×" labelTitle="Scale" value={st.mixed ? null : st.value.scale} mixed={st.mixed} step={0.01} precision={3} min={0} onChange={(n, o) => write({ scale: n }, o.final)} />
+        <NumberField label="×" labelTitle="Scale" value={st.mixed ? null : st.value.scale} mixed={st.mixed} step={0.01} precision={3} min={0} onChange={(n, o) => write({ scale: n }, o.final)} onNudge={(d, o) => nudge(scope, d, o.final, 'Change transform', (m) => ({ scale: fmtNum(Math.max(0, readScaleTranslate(m).scale + d), 3) }))} />
       </PropRow>
       <PropRow scope={scope} props={['translate', 'transform']} label="Move">
         <div className="k-grid2">
-          <NumberField label="X" value={st.value.tx} onChange={(n, o) => write({ tx: n }, o.final)} />
-          <NumberField label="Y" value={st.value.ty} onChange={(n, o) => write({ ty: n }, o.final)} />
+          <NumberField label="X" value={st.mixed ? null : st.value.tx} mixed={st.mixed} onChange={(n, o) => write({ tx: n }, o.final)} onNudge={(d, o) => nudgeMove(d, 0, o.final)} />
+          <NumberField label="Y" value={st.mixed ? null : st.value.ty} mixed={st.mixed} onChange={(n, o) => write({ ty: n }, o.final)} onNudge={(d, o) => nudgeMove(0, d, o.final)} />
         </div>
       </PropRow>
     </Section>
@@ -597,7 +614,7 @@ export function TransitionsSection({ scope, stateNodes }: { scope: Scope; stateN
       {info.mixed && <div className="k-hint">Mixed transitions — editing replaces them on all selected layers.</div>}
       {parsed === 'raw' && (
         <Row label="CSS">
-          <TextInput value={info.value ?? ''} onCommit={(v) => setProp(scope, 'transition', v.trim() || null)} wrapClassName="k-mono-input" />
+          <TextInput value={info.value ?? ''} onCommit={(v) => (v.trim() ? setTypedProp(scope, 'transition', v.trim()) : setProp(scope, 'transition', null))} wrapClassName="k-mono-input" />
         </Row>
       )}
       {parsed && parsed !== 'raw' && <TransitionRows m={parsed} write={write} easingOpts={easingOpts} scope={scope} />}

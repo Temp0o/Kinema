@@ -37,6 +37,8 @@ interface Transaction {
   ai?: boolean;
   /** document snapshot at begin, for cancel() */
   base: KDocument;
+  /** revision at begin, to tell whether the document was saved at that point */
+  revision: number;
 }
 
 export interface DocState {
@@ -63,6 +65,29 @@ export interface DocState {
   loadDocument: (doc: KDocument) => void;
   markSaved: (revision: number) => void;
   clearHistory: () => void;
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+function sameAt(a: unknown, b: unknown, path: (string | number)[]): boolean {
+  const get = (o: unknown) => path.reduce<unknown>((v, k) => (v as Record<string | number, unknown> | undefined)?.[k], o);
+  return sameValue(get(a), get(b));
+}
+
+/**
+ * Bookkeeping for a transaction that left the document as it was. A document that
+ * was saved at begin stays saved (nothing to write). The revision still only moves
+ * forward, so a save that captured a mid-way state can never count as current.
+ */
+function endUnchanged(state: { revision: number; savedRevision: number }, tx: Transaction) {
+  if (state.revision === tx.revision) return {};
+  const revision = state.revision + 1;
+  return state.savedRevision === tx.revision ? { revision, savedRevision: revision } : { revision };
 }
 
 const MAX_HISTORY = 300;
@@ -118,15 +143,16 @@ export const useDoc = create<DocState>()((set, get) => ({
   beginTransaction(label, opts = {}) {
     const state = get();
     if (state.tx) return; // nested begin → join existing
-    set({ tx: { label, patches: [], inverse: [], ai: opts.ai, base: state.doc } });
+    set({ tx: { label, patches: [], inverse: [], ai: opts.ai, base: state.doc, revision: state.revision } });
   },
 
   commitTransaction(label) {
     const state = get();
     const tx = state.tx;
     if (!tx) return;
-    if (tx.patches.length === 0) {
-      set({ tx: null });
+    // e.g. dragged away and back: no history step
+    if (!tx.patches.some((p) => !sameAt(tx.base, state.doc, p.path))) {
+      set({ tx: null, doc: tx.base, ...endUnchanged(state, tx) });
       return;
     }
     const entry: HistoryEntry = {
@@ -145,7 +171,7 @@ export const useDoc = create<DocState>()((set, get) => ({
   cancelTransaction() {
     const tx = get().tx;
     if (!tx) return;
-    set((s) => ({ tx: null, doc: tx.base, revision: s.revision + 1 }));
+    set((s) => ({ tx: null, doc: tx.base, ...endUnchanged(s, tx) }));
   },
 
   undo() {

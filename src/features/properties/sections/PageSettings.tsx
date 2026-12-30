@@ -13,22 +13,11 @@ import { FontPicker, primaryFamily } from '../FontPicker';
 import { CodeEditor } from '@/ui/LazyCode';
 import { LengthField, PropRow, SubHead } from '../controls';
 import { buildScope } from '../scope';
+import { inlineTokenRefs, renameTokenRefs } from '@/core/style/tokenRefs';
 import { FillEditor } from './Style';
 
 function mutateDoc(label: string, fn: (d: KDocument) => void, coalesceKey?: string) {
   docApi.mutate(label, (d) => fn(d as KDocument), { coalesceKey });
-}
-
-/** Replace `var(--k-old)` references in every style value. */
-function renameTokenRefs(d: KDocument, from: string, to: string) {
-  const re = new RegExp(`var\\(\\s*--k-${from.replace(/[-]/g, '\\-')}\\s*([,)])`, 'g');
-  for (const n of Object.values(d.nodes)) {
-    const maps = [...Object.values(n.styles), ...Object.values(n.states ?? {})];
-    for (const m of maps) {
-      if (!m) continue;
-      for (const k of Object.keys(m)) if (m[k].includes(`--k-${from}`)) m[k] = m[k].replace(re, `var(--k-${to}$1`);
-    }
-  }
 }
 
 const slug = (s: string) =>
@@ -100,7 +89,9 @@ function TokensSection() {
   const rename = (id: string, raw: string) => {
     const name = slug(raw);
     const t = tokens.colors.find((c) => c.id === id);
-    if (!t || !name || name === t.name) return;
+    if (!t) return;
+    if (!name) return toast.error('A token name needs at least one letter or number');
+    if (name === t.name) return;
     if (tokens.colors.some((c) => c.name === name)) return toast.error(`A token named “${name}” already exists`);
     if (/^font-|^radius$|^space$/.test(name)) return toast.error('That name is reserved');
     mutateDoc('Rename token', (d) => {
@@ -108,6 +99,15 @@ function TokensSection() {
       renameTokenRefs(d, tok.name, name);
       tok.name = name;
     });
+  };
+  /** Layers that used the token keep their look: references become its current colour. */
+  const remove = (t: { id: string; name: string; value: string }) => {
+    let used = 0;
+    mutateDoc('Remove color token', (d) => {
+      d.tokens.colors = d.tokens.colors.filter((c) => c.id !== t.id);
+      used = inlineTokenRefs(d, t.name, t.value);
+    });
+    if (used) toast(`Removed “${t.name}”. ${used === 1 ? '1 value that used it now holds' : `${used} values that used it now hold`} ${t.value}`);
   };
   return (
     <Section title="Design tokens" id="dp-tokens">
@@ -139,11 +139,7 @@ function TokensSection() {
               label="Remove token"
               size="sm"
               noTooltip
-              onClick={() =>
-                mutateDoc('Remove color token', (d) => {
-                  d.tokens.colors = d.tokens.colors.filter((c) => c.id !== t.id);
-                })
-              }
+              onClick={() => remove(t)}
             >
               <Trash2 />
             </IconButton>

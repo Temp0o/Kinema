@@ -10,7 +10,8 @@ import { ContextMenuArea, Dropdown, type MenuEntry } from '@/ui/menu';
 import { useUI } from '@/core/store/uiStore';
 import { splitUnit } from '@/core/style/style';
 import { fmtNum } from '@/ui/color/cssValue';
-import { applyPatch, measureInParent, offValue, propStatus, readProp, resetProps, setProp, type Scope } from './scope';
+import { applyPatch, computedLength, measureInParent, nudge, offValue, propStatus, readProp, resetProps, setProp, setTypedProp, type Scope } from './scope';
+import { fieldKeyDown, useDraft } from '@/ui/fields';
 import { flexGrows, isFlexMain, parseSize, sizePatch, type AlignPos, type Axis, type SizeMode } from './lib/layout';
 
 export const STATE_LABELS: Record<string, string> = { default: 'Default', hover: 'Hover', active: 'Pressed', focus: 'Focus' };
@@ -117,7 +118,17 @@ export function LengthField({
       precision={precision}
       className={className}
       onChange={(n, o) => setProp(scope, prop, `${fmtNum(n, precision)}${n === 0 && curUnit === 'px' ? '' : curUnit}`, { final: o.final })}
-      onRawCommit={(raw) => setProp(scope, prop, raw)}
+      onRawCommit={(raw) => setTypedProp(scope, prop, raw)}
+      emptyStart={() => (info.value && !/^(auto|none|normal)$/.test(info.value) && unit !== 'px' ? null : computedLength(scope.ids[0], prop))}
+      onNudge={(d, o) =>
+        nudge(scope, d, o.final, `Change ${prop}`, (map, node) => {
+          const cur = splitUnit(map[prop]);
+          const from = cur.n ?? computedLength(node.id, prop);
+          if (from == null) return null;
+          const next = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, from + d));
+          return { [prop]: `${fmtNum(next, precision)}${cur.n != null && (cur.unit || cur.n !== 0) ? cur.unit : unit}` };
+        })
+      }
     />
   );
 }
@@ -187,6 +198,19 @@ export function SizeField({ scope, axis }: { scope: Scope; axis: Axis }) {
         placeholder={v.mode === 'raw' ? v.raw : MODE_LABEL[v.mode]}
         min={v.mode === 'px' || !numeric ? 0 : undefined}
         onChange={(n, o) => write(numeric ? v.mode : 'px', n, o.final)}
+        emptyStart={() => measuredValue(scope.ids[0], axis, 'px')}
+        onNudge={(d, o) =>
+          nudge(scope, d, o.final, `Change ${axis}`, (map, node) => {
+            const i = scope.ids.indexOf(node.id);
+            const flexMain = isFlexMain(scope.parentMaps[i], axis);
+            const cur = parseSize(map, axis, flexMain);
+            const sized = cur.mode === 'px' || cur.mode === '%' || cur.mode === 'vw' || cur.mode === 'vh';
+            const mode: SizeMode = sized ? cur.mode : 'px';
+            const from = sized ? cur.n : measuredValue(node.id, axis, 'px');
+            if (from == null) return null;
+            return sizePatch(axis, mode, Math.max(0, from + d), { flexMain, growing: flexMain && flexGrows(map), off: (x) => offValue(scope, x) });
+          })
+        }
         onRawCommit={(raw) => {
           const t = raw.trim().toLowerCase();
           if (t === 'auto') return write('auto', null);
@@ -194,7 +218,7 @@ export function SizeField({ scope, axis }: { scope: Scope; axis: Axis }) {
           if (t === 'hug' || t === 'fit-content') return write('hug', null);
           const m = /^(-?\d*\.?\d+)(px|%|vw|vh)$/.exec(t);
           if (m) return write(m[2] as SizeMode, parseFloat(m[1]));
-          setProp(scope, axis, raw.trim());
+          setTypedProp(scope, axis, raw.trim());
         }}
       />
       <Dropdown
@@ -264,6 +288,7 @@ export function ScrubValue({
   mixed,
   highlight,
   min,
+  onNudge,
 }: {
   value: string;
   onChange: (n: number, final: boolean) => void;
@@ -272,9 +297,11 @@ export function ScrubValue({
   mixed?: boolean;
   highlight?: boolean;
   min?: number;
+  /** arrows / drag on a mixed value: move every layer from its own number */
+  onNudge?: (delta: number, final: boolean) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState('');
+  const { draft, setDraft, take } = useDraft();
   const inputRef = useRef<HTMLInputElement>(null);
   const su = splitUnit(value);
   const display = mixed ? '–' : value === '' ? '0' : su.n != null && (su.unit === 'px' || !su.unit) ? fmtNum(su.n) : value;
@@ -288,19 +315,19 @@ export function ScrubValue({
         ref={inputRef}
         className="k-scrub k-scrub--edit"
         aria-label={ariaLabel}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
+        value={draft ?? (mixed ? '' : display)}
+        onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
-          e.stopPropagation();
+          fieldKeyDown(e, draft != null && draft !== display);
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
           if (e.key === 'Escape') {
-            setText(display);
+            take();
             setEditing(false);
           }
         }}
         onBlur={() => {
           setEditing(false);
-          const t = text.trim();
+          const t = (take() ?? '').trim();
           if (!t || t === display) return;
           const n = Number(t);
           if (Number.isFinite(n)) onChange(min != null ? Math.max(min, n) : n, true);
@@ -319,12 +346,13 @@ export function ScrubValue({
       title="Drag to change · click to type"
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
-          setText(display);
           setEditing(true);
         } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           e.preventDefault();
           e.stopPropagation();
-          const n = (su.n ?? 0) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1);
+          const delta = (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1);
+          if (mixed) return onNudge?.(delta, true);
+          const n = (su.n ?? 0) + delta;
           onChange(min != null ? Math.max(min, n) : n, true);
         }
       }}
@@ -335,7 +363,7 @@ export function ScrubValue({
         el.setPointerCapture(e.pointerId);
         const sx = e.clientX;
         const sy = e.clientY;
-        const start = su.n ?? 0;
+        const start = mixed ? 0 : su.n ?? 0;
         let moved = false;
         let last = start;
         const move = (ev: PointerEvent) => {
@@ -344,21 +372,20 @@ export function ScrubValue({
           moved = true;
           const mult = ev.shiftKey ? 10 : 1;
           let n = Math.round(start + (d / 2) * mult);
-          if (min != null) n = Math.max(min, n);
+          if (min != null && !mixed) n = Math.max(min, n);
           if (n !== last) {
+            if (mixed) onNudge?.(n - last, false);
+            else onChange(n, false);
             last = n;
-            onChange(n, false);
           }
         };
         const up = () => {
           el.removeEventListener('pointermove', move);
           el.removeEventListener('pointerup', up);
           el.removeEventListener('pointercancel', up);
-          if (moved) onChange(last, true);
-          else {
-            setText(display === '–' ? '' : display);
-            setEditing(true);
-          }
+          if (!moved) setEditing(true);
+          else if (mixed) onNudge?.(0, true);
+          else onChange(last, true);
         };
         el.addEventListener('pointermove', move);
         el.addEventListener('pointerup', up);
