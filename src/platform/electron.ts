@@ -45,11 +45,16 @@ export function createElectronPlatform(native: NativeBridge): PlatformAPI {
       async request(req: HttpRequest, onChunk?: (t: string) => void, signal?: AbortSignal): Promise<HttpResponse> {
         const id = `r${++reqSeq}_${Date.now()}`;
         let off: (() => void) | null = null;
-        if (onChunk) off = native.on(`http:chunk:${id}`, (t) => onChunk(t as string));
+        let ended = () => {};
+        const allChunks = new Promise<void>((resolve) => (ended = resolve));
+        if (onChunk) off = native.on(`http:chunk:${id}`, (t) => (t === null ? ended() : onChunk(t as string)));
         const onAbort = () => native.send('http:abort', id);
         signal?.addEventListener('abort', onAbort);
         try {
-          return (await native.invoke('http:request', id, req, !!onChunk)) as HttpResponse;
+          const res = (await native.invoke('http:request', id, req, !!onChunk)) as HttpResponse;
+          // wait for the end marker: the last lines often arrive after the reply itself
+          if (onChunk) await Promise.race([allChunks, new Promise((r) => setTimeout(r, 2000))]);
+          return res;
         } finally {
           off?.();
           signal?.removeEventListener('abort', onAbort);

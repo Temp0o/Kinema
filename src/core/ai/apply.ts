@@ -2,12 +2,14 @@
  * Applying AI results to the document. Every function produces exactly one
  * undo step flagged `{ ai: true }` and labelled `✨ AI: <prompt summary>`.
  */
+import { applyPatches } from 'immer';
 import type { KDocument, KNode, NodeId, StyleMap } from '../model/types';
 import { createNode, uid } from '../model/factory';
 import { deepClone, getSubtreeIds, insertSubtree, pruneDescendants, removeNode, sortByTreeOrder } from '../model/tree';
 import { docApi, useDoc } from '../store/docStore';
 import { uiApi } from '../store/uiStore';
-import { currentRootId, insertionTarget } from '../store/actions';
+import { currentRootId } from '../store/actions';
+import { contentPlacement, insertSection, resolvePlacement, revealNode, sectionPlacement, type Placement } from '@/features/insert/placement';
 import { isFlexOrGrid, resolveStyles } from '../style/style';
 import type { HtmlImportResult } from '../io/htmlImport';
 import type { ValidatedAnimation } from './animSpec';
@@ -88,109 +90,135 @@ export interface InsertOutcome {
   historyId?: number;
 }
 
+/** What the last AI insert added: new content never goes inside it. */
+let lastInserted: NodeId[] = [];
+
+/** Where a run's result belongs, decided when it starts. */
+export function placementFor(mode: HtmlMode | 'svg'): Placement | null {
+  return mode === 'page' || mode === 'section' ? sectionPlacement() : contentPlacement(lastInserted);
+}
+
+export interface InsertOptions {
+  /** from `placementFor` when the run started; the current selection when omitted */
+  place?: Placement | null;
+  /** Regenerate: the result to replace while it is still the latest change, else to sit beside */
+  replace?: { historyId?: number; rootIds: NodeId[] };
+}
+
 /**
- * Insert generated HTML. Page mode (and section mode) on an empty page turns the
- * frame into a flex column and (page mode) applies the body styles to it;
- * otherwise content goes to `insertionTarget()`, absolutely placed and centered
- * in view when the parent is a freeform container. One undo step.
+ * Insert generated HTML. Page mode on an empty page turns the frame into a flex
+ * column and applies the body styles to it; otherwise pages and sections go to
+ * page level (see `insertSection`) and components into the captured spot,
+ * centered in view when the parent is a freeform container. One undo step.
  */
-export async function insertGenerated(res: HtmlImportResult, mode: HtmlMode, label: string): Promise<InsertOutcome> {
-  const doc = docApi.doc;
+export async function insertGenerated(res: HtmlImportResult, mode: HtmlMode, label: string, opts: InsertOptions = {}): Promise<InsertOutcome> {
   const pageRoot = currentRootId();
   if (!pageRoot || !res.rootIds.length) return { rootIds: [] };
   finishImported(res.nodes);
   const nodes = res.nodes;
-  const emptyPage = doc.nodes[pageRoot].children.length === 0;
-  const takeOverPage = emptyPage && mode === 'page';
-
-  let parentId: NodeId;
-  let index: number | undefined;
-  if (takeOverPage) parentId = pageRoot;
-  else {
-    const t = insertionTarget();
-    if (!t) return { rootIds: [] };
-    parentId = t.parentId;
-    index = t.index;
-  }
-
-  // Several roots → keep as page sections when they go straight into a page frame, else wrap.
+  const section = mode !== 'component';
+  let place = opts.place !== undefined ? opts.place : placementFor(mode);
   let roots = [...res.rootIds];
-  const straightIntoPage = parentId === pageRoot && (takeOverPage || mode === 'page') && isFlexOrGrid(resolveStyles(doc, doc.nodes[pageRoot], 'base'));
-  if (roots.length > 1 && !(takeOverPage || straightIntoPage)) {
-    const wrap = createNode('box', {
-      name: mode === 'page' ? 'AI page' : mode === 'section' ? 'AI section' : 'AI component',
-      replaceStyles: true,
-      styles: { display: 'flex', 'flex-direction': 'column', ...(mode === 'component' ? {} : { width: '100%' }) },
-    });
-    wrap.meta = { aiGenerated: true };
-    for (const r of roots) {
-      nodes[r].parent = wrap.id;
-      wrap.children.push(r);
-    }
-    nodes[wrap.id] = wrap;
-    roots = [wrap.id];
-  }
-
-  // Body styles: on a taken-over page they go to the frame; otherwise carry
-  // custom properties (and font/color/background for whole pages) onto the roots.
-  const body = res.pageStyles;
-  if (!takeOverPage) {
-    const base = pageStyleSubset(body.base);
-    for (const r of roots) {
-      const s = nodes[r].styles.base;
-      for (const [k, v] of Object.entries(base)) {
-        const isVar = k.startsWith('--');
-        const inherit = k === 'color' || k.startsWith('font-');
-        const bg = k.startsWith('background') && mode === 'page';
-        if ((isVar || inherit || bg) && s[k] === undefined) s[k] = v;
-      }
-    }
-  }
-
-  const parentStyle = resolveStyles(doc, doc.nodes[parentId], 'base');
-  const freeform = !takeOverPage && !isFlexOrGrid(parentStyle);
-  const parentStatic = freeform && (!parentStyle.position || parentStyle.position === 'static');
-  const geo = freeform ? viewGeometry(parentId) : null;
+  let freeform = false;
+  let geo: ReturnType<typeof viewGeometry> = null;
 
   docApi.begin(label, { ai: true });
   try {
+    if (opts.replace) {
+      const past = useDoc.getState().past;
+      const latest = past[past.length - 1];
+      const old = opts.replace.rootIds.filter((id) => docApi.doc.nodes[id]);
+      if (latest && latest.id === opts.replace.historyId) docApi.mutate(label, (d) => void applyPatches(d, latest.inverse), { ai: true });
+      else if (old.length) place = section ? sectionPlacement(old) : { rootId: pageRoot, parentId: docApi.doc.nodes[old[0]].parent ?? pageRoot, afterId: old[old.length - 1] };
+    }
+    const doc = docApi.doc;
+    const takeOverPage = doc.nodes[pageRoot].children.length === 0 && mode === 'page';
+    const to = takeOverPage || section ? { parentId: pageRoot, index: undefined } : resolvePlacement(place);
+    if (!to) return { rootIds: [] };
+    const { parentId } = to;
+
+    // Several roots → keep as page sections when they go straight into a page frame, else wrap.
+    const straightIntoPage = parentId === pageRoot && mode === 'page' && isFlexOrGrid(resolveStyles(doc, doc.nodes[pageRoot], 'base'));
+    if (roots.length > 1 && !(takeOverPage || straightIntoPage)) {
+      const wrap = createNode('box', {
+        name: mode === 'page' ? 'AI page' : mode === 'section' ? 'AI section' : 'AI component',
+        replaceStyles: true,
+        styles: { display: 'flex', 'flex-direction': 'column', ...(mode === 'component' ? {} : { width: '100%' }) },
+      });
+      wrap.meta = { aiGenerated: true };
+      for (const r of roots) {
+        nodes[r].parent = wrap.id;
+        wrap.children.push(r);
+      }
+      nodes[wrap.id] = wrap;
+      roots = [wrap.id];
+    }
+
+    // Body styles: on a taken-over page they go to the frame; otherwise carry
+    // custom properties (and font/color/background for whole pages) onto the roots.
+    const body = res.pageStyles;
+    if (!takeOverPage) {
+      const base = pageStyleSubset(body.base);
+      for (const r of roots) {
+        const s = nodes[r].styles.base;
+        for (const [k, v] of Object.entries(base)) {
+          const isVar = k.startsWith('--');
+          const inherit = k === 'color' || k.startsWith('font-');
+          const bg = k.startsWith('background') && mode === 'page';
+          if ((isVar || inherit || bg) && s[k] === undefined) s[k] = v;
+        }
+      }
+    }
+
+    const parentStyle = resolveStyles(doc, doc.nodes[parentId], 'base');
+    freeform = !takeOverPage && !section && !isFlexOrGrid(parentStyle);
+    const parentStatic = freeform && (!parentStyle.position || parentStyle.position === 'static');
+    geo = freeform ? viewGeometry(parentId) : null;
+    const children = Object.values(nodes).filter((n) => !roots.includes(n.id));
+
     docApi.mutate(label, (d) => {
-      if (parentStatic) d.nodes[parentId].styles.base.position = 'relative';
       if (takeOverPage) {
         const f = d.nodes[pageRoot];
         f.styles.base.display = 'flex';
         f.styles.base['flex-direction'] = 'column';
-        if (mode === 'page') {
-          for (const [bp, m] of Object.entries(body)) {
-            const sub = pageStyleSubset(m);
-            if (!Object.keys(sub).length) continue;
-            const target = (f.styles[bp] = { ...(f.styles[bp] ?? {}) });
-            for (const k of Object.keys(sub)) {
-              if (k === 'background') for (const t of Object.keys(target)) if (t.startsWith('background')) delete target[t];
-              if (k.startsWith('background-')) delete target.background;
-            }
-            Object.assign(target, sub);
-            normalizeBackground(target);
+        for (const [bp, m] of Object.entries(body)) {
+          const sub = pageStyleSubset(m);
+          if (!Object.keys(sub).length) continue;
+          const target = (f.styles[bp] = { ...(f.styles[bp] ?? {}) });
+          for (const k of Object.keys(sub)) {
+            if (k === 'background') for (const t of Object.keys(target)) if (t.startsWith('background')) delete target[t];
+            if (k.startsWith('background-')) delete target.background;
           }
+          Object.assign(target, sub);
+          normalizeBackground(target);
         }
       }
-      for (const n of Object.values(nodes)) if (!roots.includes(n.id)) d.nodes[n.id] = n;
-      let at = index;
-      for (const r of roots) {
-        const node = nodes[r];
-        if (freeform) {
-          const s = node.styles.base;
-          s.position = 'absolute';
-          if (mode === 'section' && !s.width) {
-            s.left = '0px';
-            s.width = '100%';
-          } else s.left = `${Math.round(geo?.cx ?? 80)}px`;
-          s.top = `${Math.round(geo?.cy ?? 80)}px`;
-        }
-        insertSubtree(d as KDocument, { rootId: r, nodes: { [r]: node } }, parentId, at);
-        if (at != null) at++;
-      }
+      for (const n of children) d.nodes[n.id] = n;
     }, { ai: true });
+
+    if (section && !takeOverPage) {
+      let at = place;
+      for (const r of roots) {
+        insertSection({ rootId: r, nodes: { [r]: nodes[r] } }, at, label, { ai: true });
+        at = { rootId: pageRoot, parentId: pageRoot, afterId: r };
+      }
+    } else {
+      docApi.mutate(label, (d) => {
+        if (parentStatic) d.nodes[parentId].styles.base.position = 'relative';
+        let at = to.index;
+        for (const r of roots) {
+          const node = nodes[r];
+          if (freeform) {
+            const s = node.styles.base;
+            s.position = 'absolute';
+            s.left = `${Math.round(geo?.cx ?? 80)}px`;
+            s.top = `${Math.round(geo?.cy ?? 80)}px`;
+          }
+          insertSubtree(d as KDocument, { rootId: r, nodes: { [r]: node } }, parentId, at);
+          if (at != null) at++;
+        }
+      }, { ai: true });
+    }
 
     if (freeform) {
       // center using the rendered size (still part of the same undo step)
@@ -210,7 +238,10 @@ export async function insertGenerated(res: HtmlImportResult, mode: HtmlMode, lab
   } finally {
     docApi.commit(label);
   }
+  lastInserted = roots;
   uiApi.state.select(roots);
+  // show where it went — but a run finishing in the background must not move the view under the user
+  if (typeof requestAnimationFrame === 'function' && uiApi.state.assistantOpen) revealNode(roots[0], section);
   return { rootIds: roots, historyId: lastHistoryId() };
 }
 
@@ -334,8 +365,8 @@ export function svgNodeName(prompt: string): string {
 }
 
 /** Insert a validated SVG as an `svg` node (centered in view for freeform parents). */
-export function insertSvgNode(svg: string, viewBox: { width: number; height: number }, name: string, label: string): NodeId | null {
-  const t = insertionTarget();
+export function insertSvgNode(svg: string, viewBox: { width: number; height: number }, name: string, label: string, place?: Placement | null): NodeId | null {
+  const t = resolvePlacement(place !== undefined ? place : placementFor('svg'));
   if (!t) return null;
   const doc = docApi.doc;
   const size = svgDisplaySize(viewBox.width, viewBox.height, 200);
@@ -362,7 +393,9 @@ export function insertSvgNode(svg: string, viewBox: { width: number; height: num
     },
     { ai: true },
   );
+  lastInserted = [node.id];
   uiApi.state.select([node.id]);
+  if (typeof requestAnimationFrame === 'function') revealNode(node.id);
   return node.id;
 }
 

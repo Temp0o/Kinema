@@ -3,6 +3,7 @@
  * generation progress with live preview, results (apply / undo / variants),
  * session history and setup guidance.
  */
+import { fieldKeys } from '@/features/command/fieldKeys';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
@@ -38,7 +39,7 @@ import { MODE_TASK } from '@/core/ai/generate';
 import { STYLE_PRESETS, STYLE_SOURCE_LABELS, pageHasContent, type StyleSource } from '@/core/ai/styleContext';
 import { TASK_LABELS, formatBytes, isCloudModel, pullSuggestions, recommendModels } from '@/core/ai/recommend';
 import { currentRootId } from '@/core/store/actions';
-import { isDefaultServer, useAI, useResolvedModel, type UiMode } from './aiStore';
+import { isDefaultServer, phaseShortLabel, useAI, useResolvedModel, type UiMode } from './aiStore';
 import { LivePreview } from './LivePreview';
 import './ai.css';
 
@@ -170,7 +171,7 @@ function SettingsPopover() {
             Test connection
           </Button>
           <span className="k-ai-test__res" data-ok={status === 'connected' || status === 'empty'}>
-            {status === 'connected' || status === 'empty' ? `Connected${version ? ` · Ollama ${version}` : ''}` : status === 'checking' ? '' : err ? err.slice(0, 90) : ''}
+            {status === 'connected' || status === 'empty' ? `Connected${version ? ` · Ollama ${version}` : ''}` : status === 'checking' ? '' : err ? err.slice(0, 200) : ''}
           </span>
         </div>
       </div>
@@ -357,8 +358,11 @@ function SetupGuide() {
   const notInstalled = useAI((s) => s.notInstalled);
   const hardware = useAI((s) => s.hardware);
   const pulling = useAI((s) => !!s.pull);
-  if (starting || status === 'connected' || status === 'checking' || status === 'unknown') return null;
-  if (status === 'empty') {
+  const model = useResolvedModel(MODE_TASK[useAI((s) => s.mode)]);
+  // models are installed, but none of them can do this (only embedding or cloud models)
+  const unusable = status === 'connected' && !model;
+  if (starting || (status === 'connected' && !unusable) || status === 'checking' || status === 'unknown') return null;
+  if (status === 'empty' || unusable) {
     if (pulling) return null; // the progress card takes over
     return (
       <div className="k-ai-setup" data-testid="ai-setup">
@@ -366,7 +370,10 @@ function SetupGuide() {
           <Download />
           <div>
             <strong>Download a model to get started</strong>
-            <p>A model is the AI itself. It runs on your computer, so your designs never leave it.</p>
+            <p>
+              {unusable && 'None of the installed models can design on this computer (embedding and cloud models can’t). '}
+              A model is the AI itself. It runs on your computer, so your designs never leave it.
+            </p>
           </div>
         </div>
         <PullSuggestions suggestions={pullSuggestions(models, undefined, hardware)} />
@@ -380,7 +387,7 @@ function SetupGuide() {
   const offline = status === 'offline';
   const title = !offline ? 'Can’t talk to Ollama' : ours && notInstalled ? 'Kinema’s AI needs Ollama' : 'Ollama isn’t running';
   const text = !offline
-    ? err
+    ? `${err} Check the Ollama address in the AI settings.`
     : ours && notInstalled
       ? 'Ollama is a free app that runs AI on your own computer. Install it, then come back here: Kinema connects by itself.'
       : ours
@@ -441,7 +448,7 @@ function StyleSourceRow({ hasSelection }: { hasSelection: boolean }) {
     <div className="k-ai-field">
       <span className="k-ai-field__label">Style</span>
       <div className="k-ai-field__ctl">
-        <Select value={styleSource} onChange={(v) => set({ styleSource: v })} options={options} ariaLabel="Style source" />
+        <Select value={styleSource} onChange={(v) => set({ styleSource: v, styleChosen: true })} options={options} ariaLabel="Style source" />
         {styleSource === 'preset' && (
           <div className="k-ai-presets" data-testid="ai-presets">
             {STYLE_PRESETS.map((p) => (
@@ -460,6 +467,8 @@ function StyleSourceRow({ hasSelection }: { hasSelection: boolean }) {
 // ─── Run view ────────────────────────────────────────────────────────────────
 
 const STEPS = ['Reading design', 'Generating', 'Building', 'Done'];
+/** silence after which we say that we are still waiting */
+const QUIET_MS = 12_000;
 
 function stepIndex(phase: string) {
   return phase === 'reading' ? 0 : phase === 'loading' || phase === 'thinking' || phase === 'generating' ? 1 : phase === 'building' ? 2 : 3;
@@ -486,7 +495,7 @@ function RunView() {
         {STEPS.map((s, i) => (
           <li key={s} data-state={i < idx ? 'done' : i === idx ? 'active' : 'todo'}>
             <span className="k-ai-steps__dot">{i < idx ? <Check /> : i === idx ? <span className="k-spinner" /> : null}</span>
-            {i === 1 && thinking ? 'Thinking…' : s}
+            {i === 1 && thinking ? 'Thinking…' : i === 1 && run.phase === 'loading' ? phaseShortLabel(run.phase) : s}
           </li>
         ))}
       </ol>
@@ -497,12 +506,15 @@ function RunView() {
         {run.usedVision && <span title="A canvas screenshot was sent to the model"><Eye /> sees canvas</span>}
       </div>
       {run.phaseDetail && <div className="k-ai-hint">{run.phaseDetail}</div>}
+      {run.phase !== 'loading' && Date.now() - (run.lastAt ?? run.startedAt) > QUIET_MS && (
+        <div className="k-ai-hint" data-testid="ai-waiting">Still waiting for the model… A slower computer can take a while. You can cancel.</div>
+      )}
       {thinking && p?.thinking && <div className="k-ai-thinking"><Brain /> {p.thinking.slice(-140)}</div>}
       {kind && p && p.content && !thinking && (
         <LivePreview content={p.content} kind={kind} designWidth={mode === 'component' ? 520 : 1100} maxHeight={kind === 'svg' ? 200 : 240} />
       )}
       {mode === 'animate' && p?.content && <pre className="k-ai-json">{p.content.slice(-260)}</pre>}
-      <Button size="sm" variant="outline" icon={<Square />} onClick={cancel} block data-testid="ai-cancel">
+      <Button size="sm" variant="outline" icon={<Square />} onClick={() => cancel()} block data-testid="ai-cancel">
         Cancel
       </Button>
     </div>
@@ -549,6 +561,7 @@ function ResultView() {
   const set = useAI((s) => s.set);
   const past = useDoc((s) => s.past);
   const stillApplied = run.appliedHistoryId != null && past[past.length - 1]?.id === run.appliedHistoryId;
+  const undone = useDoc((s) => run.appliedHistoryId != null && s.future.some((e) => e.id === run.appliedHistoryId));
 
   if (run.status === 'error')
     return (
@@ -567,7 +580,7 @@ function ResultView() {
         <Square />
         <div>
           <strong>Cancelled</strong>
-          <p>Nothing was changed.</p>
+          <p>{run.note ?? 'Nothing was changed.'}</p>
           <Button size="sm" variant="ghost" onClick={discard}>Dismiss</Button>
         </div>
       </div>
@@ -605,11 +618,11 @@ function ResultView() {
       <div className="k-ai-result k-ai-result--ok" data-testid="ai-applied">
         <Sparkles />
         <div style={{ minWidth: 0, flex: 1 }}>
-          <strong>{stillApplied ? 'Applied' : 'Applied earlier'}</strong>
+          <strong>{undone ? 'Undone' : stillApplied ? 'Applied' : 'Applied earlier'}</strong>
           <p>
-            {summary}
-            {o.stats.tokens ? ` · ${o.stats.tokens.toLocaleString()} tokens` : ''}
-            {o.stats.attempts > 1 ? ' · fixed on retry' : ''}
+            {undone ? 'This result is no longer on the canvas. Redo brings it back.' : summary}
+            {!undone && o.stats.tokens ? ` · ${o.stats.tokens.toLocaleString()} tokens` : ''}
+            {!undone && o.stats.attempts > 1 ? ' · fixed on retry' : ''}
           </p>
           {o.kind === 'animated' && <p className="k-ai-hint">{o.names.slice(0, 4).join(' · ')}</p>}
           {o.warnings.slice(0, 2).map((w) => <p key={w} className="k-ai-hint">{w}</p>)}
@@ -617,7 +630,7 @@ function ResultView() {
             {stillApplied && (
               <Button size="sm" variant="outline" icon={<Undo2 />} onClick={undoApplied} data-testid="ai-undo">Undo</Button>
             )}
-            {isSvg && (
+            {isSvg && !undone && (
               <Button
                 size="sm"
                 variant="outline"
@@ -632,7 +645,7 @@ function ResultView() {
               </Button>
             )}
             {(o.kind === 'inserted' && !isSvg || o.kind === 'edited') && (
-              <Button size="sm" variant="ghost" icon={<RotateCcw />} onClick={() => void start({ regenerate: o.kind === 'edited' })}>
+              <Button size="sm" variant="ghost" icon={<RotateCcw />} onClick={() => void start({ regenerate: o.kind === 'edited', replace: o.kind === 'inserted' })} data-testid="ai-again">
                 {o.kind === 'edited' ? 'Alternative' : 'Regenerate'}
               </Button>
             )}
@@ -702,9 +715,8 @@ export function AIPanel() {
   }, [status, mode]);
 
   // default style: match when the page has content, else fresh
-  const touchedStyle = useRef(false);
   useEffect(() => {
-    if (touchedStyle.current) return;
+    if (useAI.getState().styleChosen) return;
     set({ styleSource: hasContent ? 'match' : 'fresh' });
   }, [hasContent, set]);
   useEffect(() => {
@@ -789,11 +801,11 @@ export function AIPanel() {
           disabled={running}
           onChange={(e) => set({ prompt: e.target.value })}
           onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && canRun) {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
-              void start();
-            }
+              e.stopPropagation();
+              if (canRun) void start();
+            } else fieldKeys(e, () => e.currentTarget.closest<HTMLElement>('.k-assistant')?.focus());
           }}
         />
         <div className="k-ai-chips">

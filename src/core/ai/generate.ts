@@ -18,7 +18,7 @@ import { ANIMATION_SCHEMA, validateAnimations } from './animSpec';
 import { describeOutline, outlineIds, serializeNodes } from './serialize';
 import { paletteFor, type StyleSource } from './styleContext';
 import { animateMessages, buildStyleSection, editMessages, htmlMessages, retryMessages, svgMessages } from './prompts';
-import { aiLabel, applyAnimations, applyEdit, editTargets, insertGenerated, reservedIdsFor } from './apply';
+import { aiLabel, applyAnimations, applyEdit, editTargets, insertGenerated, reservedIdsFor, type InsertOptions } from './apply';
 import type { AITask } from './recommend';
 
 export type AIMode = 'page' | 'section' | 'component' | 'edit' | 'regenerate' | 'animate' | 'svg';
@@ -63,6 +63,10 @@ export interface AIJob {
   variants?: number;
   /** selection snapshot at start */
   selection: NodeId[];
+  /** where the result goes, decided at start */
+  place?: InsertOptions['place'];
+  /** Regenerate: the previous result to take the place of */
+  replace?: InsertOptions['replace'];
   /** Provide to attach a canvas screenshot (base64 PNG) for vision models. */
   captureImage?: () => Promise<string | null>;
 }
@@ -140,6 +144,9 @@ function contextFor(job: AIJob, messages: ChatMessage[], out: number, images: bo
 }
 
 const TRUNCATED = 'The model ran out of room before finishing, so the design may be incomplete. Try a smaller request or a larger context size.';
+const OUT_OF_ROOM = 'The model ran out of room before it wrote anything usable. Try a smaller request or a larger context size (AI settings).';
+/** how much more room a cut-off reply gets on its retry */
+const MORE_ROOM = 1.6;
 
 /** External image URLs can't load offline — they become Kinema image placeholders. */
 const mapSrc = (src: string) => (/^(https?:)?\/\//i.test(src.trim()) ? '' : src);
@@ -160,6 +167,10 @@ async function stream(job: AIJob, messages: ChatMessage[], o: StreamOpts, cb: AI
   if (!job.modelLoaded && o.attempt === 1 && !o.variant) {
     phase = 'loading';
     cb.onPhase?.('loading', `Loading ${job.model} into memory — the first run after switching models can take a moment…`);
+  } else if (o.attempt === 1 && !o.variant) {
+    // the request is on its way: don't keep saying "reading the design" until the first word arrives
+    phase = 'generating';
+    cb.onPhase?.('generating');
   }
   const thinks = job.capabilities?.includes('thinking') && (job.settings.think || job.alwaysThinks);
   const extra = thinks ? THINK_BUDGET : 0;
@@ -214,8 +225,10 @@ async function runHtml(job: AIJob & { mode: 'page' | 'section' | 'component' }, 
   const totals: RunStats = { tokens: 0, tokensPerSecond: 0, attempts: 0 };
   let imported: HtmlImportResult | null = null;
   let truncated = false;
+  let room = OUTPUT_BUDGET[job.mode] + 1500;
+  let numCtx = ctx.numCtx;
   for (let attempt = 1; attempt <= 2 && !imported; attempt++) {
-    const res = await stream(job, messages, { numCtx: ctx.numCtx, numPredict: OUTPUT_BUDGET[job.mode] + 1500, attempt }, cb, signal, totals);
+    const res = await stream(job, messages, { numCtx, numPredict: room, attempt }, cb, signal, totals);
     truncated = res.doneReason === 'length';
     const html = extractHtml(res.content);
     let error = '';
@@ -226,13 +239,17 @@ async function runHtml(job: AIJob & { mode: 'page' | 'section' | 'component' }, 
       else error = 'no HTML elements could be built from it.';
     }
     if (!imported) {
-      if (attempt === 2) throw new AIError('output', `The model's reply could not be turned into a design (${error}) Try again, rephrase, or pick a stronger model.`);
-      messages = [...messages, ...retryMessages('html', res.content, error)];
+      if (attempt === 2) throw new AIError('output', truncated ? OUT_OF_ROOM : `The model's reply could not be turned into a design (${error}) Try again, rephrase, or pick a stronger model.`);
+      // a cut-off reply needs room, not a correction
+      if (truncated) {
+        numCtx += Math.ceil(room * (MORE_ROOM - 1));
+        room = Math.ceil(room * MORE_ROOM);
+      } else messages = [...messages, ...retryMessages('html', res.content, error)];
     }
   }
   cb.onPhase?.('building');
   const label = aiLabel(job.prompt);
-  const out = await insertGenerated(imported!, job.mode, label);
+  const out = await insertGenerated(imported!, job.mode, label, { place: job.place, replace: job.replace });
   const warnings = truncated ? [TRUNCATED, ...imported!.warnings] : imported!.warnings;
   return { kind: 'inserted', label, rootIds: out.rootIds, historyId: out.historyId, warnings, stats: totals };
 }
@@ -265,7 +282,7 @@ async function runEdit(job: AIJob, cb: AICallbacks, signal: AbortSignal): Promis
     // a cut-off reply would replace the selection and silently delete whatever it didn't reach
     if (res.doneReason === 'length') {
       if (attempt === 2) throw new AIError('output', 'The model ran out of room before finishing, so nothing was changed. Select a smaller part of the page or raise the context size.');
-      room = Math.ceil(room * 1.6);
+      room = Math.ceil(room * MORE_ROOM);
       continue;
     }
     const html = extractHtml(res.content);
@@ -273,8 +290,11 @@ async function runEdit(job: AIJob, cb: AICallbacks, signal: AbortSignal): Promis
     if (!html) error = 'it contained no HTML markup.';
     else {
       const imp = importHtml(html, { breakpoints: doc.breakpoints, keepIds: true, reservedIds: reserved, aiGenerated: true, mapSrc: (s) => (s.startsWith('kimg-') ? s : mapSrc(s)) });
-      if (imp.rootIds.length) imported = imp;
-      else error = 'no HTML elements could be built from it.';
+      // "<p>Done!</p>" instead of the HTML: applying it would wipe the selection
+      const forgot = ser.ids.length > 2 && !ser.ids.some((id) => imp.nodes[id]) && Object.keys(imp.nodes).length * 2 < ser.ids.length;
+      if (!imp.rootIds.length) error = 'no HTML elements could be built from it.';
+      else if (forgot) error = 'it did not contain the selected layers.';
+      else imported = imp;
     }
     if (!imported) {
       if (attempt === 2) throw new AIError('output', `The edited HTML could not be used (${error}) Nothing was changed.`);
@@ -286,6 +306,9 @@ async function runEdit(job: AIJob, cb: AICallbacks, signal: AbortSignal): Promis
   const label = aiLabel(job.prompt || (regenerate ? 'Regenerate selection' : 'Edit selection'), regenerate ? 'Regenerate' : 'Edit');
   const live = editTargets(docApi.doc, targets.ids);
   if (!live.ids.length) throw new AIError('input', 'The selected layers were deleted while generating.');
+  if (serializeNodes(docApi.doc, live.ids, { rootAsBody: live.rootAsBody }).html !== ser.html) {
+    throw new AIError('input', 'You changed the selected layers while the AI was working, so your version was kept. Run it again to include your changes.');
+  }
   const r = applyEdit(live, imported!, ser, label);
   const warnings = [...imported!.warnings];
   if (r.total > 1 && r.kept === 0) warnings.push('The model did not keep any element ids, so animations on these layers were not carried over.');
@@ -302,11 +325,13 @@ async function runAnimate(job: AIJob, cb: AICallbacks, signal: AbortSignal): Pro
   const ctx = contextFor(job, messages, OUTPUT_BUDGET.animate, false);
   const totals: RunStats = { tokens: 0, tokensPerSecond: 0, attempts: 0 };
   let result: ReturnType<typeof validateAnimations> | null = null;
+  let room = OUTPUT_BUDGET.animate + 800;
+  let numCtx = ctx.numCtx;
   for (let attempt = 1; attempt <= 2 && !result; attempt++) {
     const res = await stream(
       job,
       messages,
-      { format: ANIMATION_SCHEMA as unknown as Record<string, unknown>, temperature: Math.min(job.settings.temperature, 0.5), numCtx: ctx.numCtx, numPredict: OUTPUT_BUDGET.animate + 800, attempt },
+      { format: ANIMATION_SCHEMA as unknown as Record<string, unknown>, temperature: Math.min(job.settings.temperature, 0.5), numCtx, numPredict: room, attempt },
       cb,
       signal,
       totals,
@@ -320,8 +345,12 @@ async function runAnimate(job: AIJob, cb: AICallbacks, signal: AbortSignal): Pro
       error = `it was not valid JSON (${e instanceof Error ? e.message : String(e)}).`;
     }
     if (!result) {
-      if (attempt === 2) throw new AIError('output', `The model's animation reply could not be used: ${error}`);
-      messages = [...messages, ...retryMessages('json', res.content, error)];
+      const cut = res.doneReason === 'length';
+      if (attempt === 2) throw new AIError('output', cut ? OUT_OF_ROOM : `The model's animation reply could not be used: ${error}`);
+      if (cut) {
+        numCtx += Math.ceil(room * (MORE_ROOM - 1));
+        room = Math.ceil(room * MORE_ROOM);
+      } else messages = [...messages, ...retryMessages('json', res.content, error)];
     }
   }
   cb.onPhase?.('building');
@@ -352,16 +381,19 @@ async function runSvg(job: AIJob, cb: AICallbacks, signal: AbortSignal): Promise
   const totals: RunStats = { tokens: 0, tokensPerSecond: 0, attempts: 0 };
   const seedBase = Math.floor(Math.random() * 1e6);
   let lastError = '';
+  let cut = false;
   for (let i = 0; i < total; i++) {
     let messages = svgMessages(job.prompt, palette, { index: i, total, previous });
     const ctx = contextFor(job, messages, OUTPUT_BUDGET.svg, false);
     let ok: SvgValidation | null = null;
+    let room = OUTPUT_BUDGET.svg + 600;
+    let numCtx = ctx.numCtx;
     try {
       for (let attempt = 1; attempt <= 2 && !ok; attempt++) {
         const res = await stream(
           job,
           messages,
-          { numCtx: ctx.numCtx, numPredict: OUTPUT_BUDGET.svg + 600, temperature: Math.min(1.2, job.settings.temperature + i * 0.1), seed: seedBase + i * 7919, attempt, variant: i },
+          { numCtx, numPredict: room, temperature: Math.min(1.2, job.settings.temperature + i * 0.1), seed: seedBase + i * 7919, attempt, variant: i },
           cb,
           signal,
           totals,
@@ -369,8 +401,12 @@ async function runSvg(job: AIJob, cb: AICallbacks, signal: AbortSignal): Promise
         const v = svgFromReply(res.content);
         if (v.ok) ok = v;
         else {
-          lastError = v.error ?? 'invalid SVG';
-          if (attempt < 2) messages = [...messages, ...retryMessages('svg', res.content, lastError)];
+          cut = res.doneReason === 'length';
+          lastError = cut ? 'it ran out of room' : (v.error ?? 'invalid SVG');
+          if (cut) {
+            numCtx += Math.ceil(room * (MORE_ROOM - 1));
+            room = Math.ceil(room * MORE_ROOM);
+          } else if (attempt < 2) messages = [...messages, ...retryMessages('svg', res.content, lastError)];
         }
       }
     } catch (e) {
@@ -388,7 +424,7 @@ async function runSvg(job: AIJob, cb: AICallbacks, signal: AbortSignal): Promise
       cb.onVariant?.(v);
     } else warnings.push(`Variant ${i + 1} failed: ${lastError}`);
   }
-  if (!variants.length) throw new AIError('output', `The model did not produce a valid SVG (${lastError}). Try again or pick a coder model.`);
+  if (!variants.length) throw new AIError('output', cut ? OUT_OF_ROOM : `The model did not produce a valid SVG (${lastError}). Try again or pick a coder model.`);
   cb.onPhase?.('building');
   return { kind: 'svg', label: aiLabel(job.prompt, 'Logo'), variants, warnings, stats: totals };
 }

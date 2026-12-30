@@ -12,8 +12,9 @@ import { useDoc } from '@/core/store/docStore';
 import { useLibrary } from '@/features/library/libraryStore';
 import { PRESETS, searchPresets } from '@/core/anim/presets';
 import { ItemPreview, measureItem } from '@/features/insert/ItemPreview';
-import { buildItem, dragChip, insertCatalogItem, iconSubtree, insertIcon } from '@/features/insert/insertItems';
+import { buildItem, dragChip, insertCatalogItem, iconSubtree, insertIcon, SECTION_CATS } from '@/features/insert/insertItems';
 import { useIcons } from '@/features/insert/icons';
+import { fieldKeys } from '@/features/command/fieldKeys';
 import type { IconEntry } from '@/features/insert/iconSet';
 import { AssetsPanel } from '@/features/assets/AssetsPanel';
 import { LibraryPanel } from '@/features/library/LibraryPanel';
@@ -21,7 +22,6 @@ import { PresetBrowser, PresetThumb } from '@/features/animation/PresetBrowser';
 import { EmptyState } from '@/ui/primitives';
 import './library-browser.css';
 
-const SECTION_CATS: CatalogCategoryId[] = ['hero', 'navigation', 'content', 'cards', 'forms', 'feedback', 'data'];
 const COMPONENT_CATS: CatalogCategoryId[] = ['basics', 'layout'];
 
 const VIEWS: { id: Exclude<LibraryView, 'home'>; label: string; hint: string; icon: ReactNode }[] = [
@@ -306,8 +306,11 @@ export function LibraryBrowser() {
             placeholder={view === 'icons' ? 'Search 1,500+ icons…' : 'Search sections, components, icons, animations…'}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Escape') setQuery('');
+              // Escape clears the search first, then leaves the field
+              if (e.key === 'Escape' && query) {
+                e.stopPropagation();
+                setQuery('');
+              } else fieldKeys(e);
             }}
             spellCheck={false}
           />

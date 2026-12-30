@@ -3,6 +3,7 @@
  * settings and per-task model choices, the current run (phase/progress/preview),
  * its outcome, and a session history of prompts.
  */
+import { placementFor } from '@/core/ai/apply';
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import { docApi, useDoc } from '@/core/store/docStore';
@@ -65,6 +66,10 @@ export interface RunState {
   outcome: AIOutcome | null;
   error: string | null;
   usedVision: boolean;
+  /** when the model last sent something (to say when it has gone quiet) */
+  lastAt?: number;
+  /** why a run was cancelled, when it wasn't the user's Cancel button */
+  note?: string;
   /** job that produced this run (for regenerate) */
   job: AIJob | null;
   /** history entry id of the applied change (to detect "already undone") */
@@ -165,6 +170,8 @@ interface AIState {
 
   mode: UiMode;
   styleSource: StyleSource;
+  /** the user picked a style themselves: stop choosing one for them */
+  styleChosen: boolean;
   presetId: string;
   prompt: string;
   variants: number;
@@ -189,17 +196,21 @@ interface AIState {
   refreshLoaded: () => Promise<void>;
   /** Pre-load a model (or the model for a task) so the next generation starts instantly. */
   warm: (modelOrTask: string) => Promise<void>;
-  set: (p: Partial<Pick<AIState, 'mode' | 'styleSource' | 'presetId' | 'prompt' | 'variants'>>) => void;
+  set: (p: Partial<Pick<AIState, 'mode' | 'styleSource' | 'presetId' | 'prompt' | 'variants' | 'styleChosen'>>) => void;
   focusPrompt: () => void;
 
-  start: (opts?: { regenerate?: boolean; fromHistory?: HistoryItem }) => Promise<void>;
-  cancel: () => void;
+  /** `replace`: take the place of the result on the card (Regenerate after an insert). */
+  start: (opts?: { regenerate?: boolean; fromHistory?: HistoryItem; replace?: boolean }) => Promise<void>;
+  cancel: (note?: string) => void;
+  /** Forget what belongs to the project that was just closed. */
+  reset: () => void;
   applyVariant: (index?: number) => void;
   discard: () => void;
   undoApplied: () => void;
 }
 
 let controller: AbortController | null = null;
+let cancelNote: string | undefined;
 let refreshing: Promise<void> | null = null;
 let connecting: Promise<void> | null = null;
 let pulling: AbortController | null = null;
@@ -236,6 +247,7 @@ export const useAI = create<AIState>()((set, get) => ({
 
   mode: 'section',
   styleSource: 'match',
+  styleChosen: false,
   presetId: 'midnight',
   prompt: '',
   variants: 1,
@@ -420,6 +432,9 @@ export const useAI = create<AIState>()((set, get) => ({
       return;
     }
     const sel = useUI.getState().selection;
+    const inserting = mode === 'page' || mode === 'section' || mode === 'component';
+    // Regenerate: same spot as the run it replaces, not wherever the selection is now
+    const prev = opts.replace && s.run.outcome?.kind === 'inserted' && s.run.job?.mode === mode ? { job: s.run.job, outcome: s.run.outcome } : null;
     if ((mode === 'edit' || mode === 'regenerate' || mode === 'animate') && !sel.length) {
       set({ run: { ...IDLE_RUN, status: 'error', error: 'Select a layer on the canvas first.' } });
       return;
@@ -449,6 +464,9 @@ export const useAI = create<AIState>()((set, get) => ({
       settings: s.settings,
       variants: s.variants,
       selection: [...sel],
+      // decided now: the selection may move on while the model is writing
+      place: prev ? prev.job.place : inserting || mode === 'svg' ? placementFor(mode as 'page' | 'section' | 'component' | 'svg') : undefined,
+      replace: prev && inserting ? { historyId: prev.outcome.historyId, rootIds: prev.outcome.rootIds } : undefined,
       captureImage: wantsVision ? captureCanvasImage : undefined,
     };
 
@@ -459,7 +477,8 @@ export const useAI = create<AIState>()((set, get) => ({
       { t: 0, text: `Using ${model}${job.modelLoaded ? ' (already loaded)' : ''} for ${MODE_DESCRIPTION[mode]}` },
       ...(sel.length && (mode === 'edit' || mode === 'regenerate' || mode === 'animate') ? [{ t: 0, text: `Working on ${sel.length} selected layer${sel.length > 1 ? 's' : ''}` }] : []),
     ];
-    set({ run: { ...IDLE_RUN, status: 'running', mode: uiMode, startedAt, phase: 'reading', job, log: firstLog } });
+    cancelNote = undefined;
+    set({ run: { ...IDLE_RUN, status: 'running', mode: uiMode, startedAt, lastAt: startedAt, phase: 'reading', job, log: firstLog } });
     const patch = (p: Partial<RunState>) => set((st) => (st.run.startedAt === startedAt ? { run: { ...st.run, ...p } } : st));
     const log = (text: string, tone?: RunLogEntry['tone']) =>
       set((st) => {
@@ -476,10 +495,10 @@ export const useAI = create<AIState>()((set, get) => ({
         job,
         {
           onPhase: (phase, detail) => {
-            patch({ phase, phaseDetail: detail });
+            patch({ phase, phaseDetail: detail, lastAt: Date.now() });
             if (phase !== 'done') log(detail && phase !== 'loading' ? `${PHASE_TEXT[phase]} — ${detail.replace(/…$/, '')}` : PHASE_TEXT[phase], detail?.includes('retry') ? 'warn' : undefined);
           },
-          onProgress: (progress) => patch({ progress }),
+          onProgress: (progress) => patch({ progress, lastAt: Date.now() }),
           onVariant: (v) => {
             set((st) => ({ run: { ...st.run, variants: [...st.run.variants, v], chosen: st.run.variants.length === 0 ? v.index : st.run.chosen } }));
             log(`Variant ${v.index + 1} ready`, 'ok');
@@ -515,12 +534,12 @@ export const useAI = create<AIState>()((set, get) => ({
         // keep finished SVG variants if any
         const keep = get().run.variants;
         log(keep.length ? `Stopped — kept ${keep.length} finished variant${keep.length > 1 ? 's' : ''}` : 'Cancelled — nothing was changed', 'warn');
-        patch({ status: keep.length ? 'preview' : 'cancelled', endedAt: Date.now(), error: null });
+        patch({ status: keep.length ? 'preview' : 'cancelled', endedAt: Date.now(), error: null, note: cancelNote });
       } else {
         const msg = e instanceof AIError || e instanceof OllamaError ? e.message : e instanceof Error ? e.message : String(e);
         log(msg, 'error');
         patch({ status: 'error', error: msg, endedAt: Date.now() });
-        if (e instanceof OllamaError && (e.kind === 'not-running' || e.kind === 'model-missing')) void get().refresh({ quiet: true });
+        if (e instanceof OllamaError) void get().refresh({ quiet: true });
       }
     } finally {
       if (controller === ctl) controller = null;
@@ -529,8 +548,14 @@ export const useAI = create<AIState>()((set, get) => ({
     }
   },
 
-  cancel() {
+  cancel(note) {
+    cancelNote = note;
     controller?.abort();
+  },
+
+  reset() {
+    controller?.abort();
+    set({ run: IDLE_RUN, prompt: '', styleChosen: false });
   },
 
   applyVariant(index) {
@@ -538,7 +563,7 @@ export const useAI = create<AIState>()((set, get) => ({
     const v = run.variants[index ?? run.chosen];
     if (!v) return;
     const label = aiLabel(run.job?.prompt || prompt, 'Logo');
-    const id = insertSvgNode(v.svg, { width: v.width, height: v.height }, svgNodeName(run.job?.prompt || prompt), label);
+    const id = insertSvgNode(v.svg, { width: v.width, height: v.height }, svgNodeName(run.job?.prompt || prompt), label, run.job?.place);
     if (!id) return;
     const past = useDoc.getState().past;
     set({ run: { ...run, status: 'applied', appliedHistoryId: past[past.length - 1]?.id, outcome: { kind: 'inserted', label, rootIds: [id], warnings: [], stats: run.outcome?.stats ?? { tokens: 0, tokensPerSecond: 0, attempts: 1 }, historyId: past[past.length - 1]?.id }, chosen: index ?? run.chosen } });

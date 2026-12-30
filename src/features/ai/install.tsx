@@ -3,6 +3,7 @@
  * and a dev/test hook.
  */
 import { Sparkles, Pencil, Clapperboard } from 'lucide-react';
+import { toast } from 'sonner';
 import { useUI } from '@/core/store/uiStore';
 import { platform } from '@/platform';
 import { registerCommands } from '@/features/shortcuts/shortcuts';
@@ -13,10 +14,20 @@ const hasSel = () => inEditor() && useUI.getState().selection.length > 0;
 
 export function installAI() {
   // A running generation belongs to the page/project it was started on: switching away cancels it
-  // instead of dropping the result into whatever is open when it finishes.
+  // instead of dropping the result into whatever is open when it finishes. The card, prompt and log
+  // belong to the project too.
+  let project = useUI.getState().projectId;
   const offSwitch = useUI.subscribe((s, p) => {
     if (s.projectId === p.projectId && s.activePageId === p.activePageId && s.editingComponentId === p.editingComponentId && s.route === p.route) return;
-    if (useAI.getState().run.status === 'running') useAI.getState().cancel();
+    // leaving for the home screen keeps everything until a different project is opened
+    const other = !!s.projectId && !!project && s.projectId !== project;
+    project = s.projectId ?? project;
+    if (useAI.getState().run.status === 'running') {
+      const why = 'You switched away while the AI was working, so nothing was changed.';
+      useAI.getState().cancel(why);
+      toast.info('AI stopped', { description: why });
+    }
+    if (other) useAI.getState().reset();
   });
   // Desktop: get the local model ready in the background, once the window has settled.
   const boot = platform.localAi ? setTimeout(() => void useAI.getState().connect(), 1500) : undefined;

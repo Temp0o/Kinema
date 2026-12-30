@@ -618,6 +618,9 @@
 /* AI assistant drawer (any workspace) */
 .k-assistant {
   position: relative;
+  /* above the canvas toolbar and selection bar */
+  z-index: 30;
+  outline: none;
   display: flex;
   flex-direction: column;
   width: 360px;
