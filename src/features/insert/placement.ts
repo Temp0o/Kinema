@@ -3,11 +3,14 @@
  * positioned content centered in the visible part of the frame; flex/grid
  * parents simply receive the content in flow.
  */
-import type { KDocument, KNode, NodeId } from '@/core/model/types';
-import { docApi } from '@/core/store/docStore';
-import { uiApi } from '@/core/store/uiStore';
-import { insertionTarget } from '@/core/store/actions';
-import { insertSubtree } from '@/core/model/tree';
+import { flushSync } from 'react-dom';
+import type { BreakpointId, KDocument, KNode, NodeId } from '@/core/model/types';
+import { docApi, useDoc, type MutateOptions } from '@/core/store/docStore';
+import { uiApi, useUI } from '@/core/store/uiStore';
+import { currentRootId, insertionTarget } from '@/core/store/actions';
+import { canContain, insertSubtree } from '@/core/model/tree';
+import { layoutModeOf } from '@/features/layout/layoutMode';
+import { elementFor, paddingOrigin, worldRectOf } from '@/features/canvas/measure';
 import { isFlexOrGrid, parsePx, resolveStyles } from '@/core/style/style';
 
 export interface Size {
@@ -131,6 +134,200 @@ export function positionAbsolute(sub: Subtree, left: number, top: number) {
   }
 }
 
+// ─── Where new content goes ──────────────────────────────────────────────────
+
+/**
+ * A spot remembered by id, so it can be captured when an AI run starts and still
+ * be used after the selection moved on or a layer was deleted.
+ */
+export interface Placement {
+  rootId: NodeId;
+  /** container to insert into (the page itself for sections) */
+  parentId: NodeId;
+  /** sibling to go after; the end of the parent when unset or deleted */
+  afterId?: NodeId;
+}
+
+/** Full-width sections stay at page level: after the selected top-level block, else at the end. */
+export function sectionPlacement(selection: NodeId[] = uiApi.state.selection): Placement | null {
+  const rootId = currentRootId();
+  const doc = docApi.doc;
+  if (!rootId) return null;
+  const blocks = selection.map((id) => {
+    let n = doc.nodes[id];
+    while (n?.parent && n.parent !== rootId) n = doc.nodes[n.parent];
+    return n?.parent === rootId ? doc.nodes[rootId].children.indexOf(n.id) : -1;
+  });
+  return { rootId, parentId: rootId, afterId: doc.nodes[rootId].children[Math.max(-1, ...blocks)] };
+}
+
+/** Smaller content: into the selected container (or beside the selected layer), but never inside `avoid`. */
+export function contentPlacement(avoid: NodeId[] = [], selection: NodeId[] = uiApi.state.selection): Placement | null {
+  const rootId = currentRootId();
+  const doc = docApi.doc;
+  if (!rootId) return null;
+  let parentId = rootId;
+  let afterId: NodeId | undefined;
+  const n = selection.length === 1 ? doc.nodes[selection[0]] : undefined;
+  if (n && canContain(doc.nodes, n.id) && n.type !== 'button' && n.type !== 'link') parentId = n.id;
+  else if (n?.parent) {
+    parentId = n.parent;
+    afterId = n.id;
+  }
+  for (let at: NodeId | null | undefined = parentId; at && at !== rootId; at = doc.nodes[at]?.parent) {
+    const up = doc.nodes[at]?.parent;
+    if (up && avoid.includes(at)) {
+      parentId = up;
+      afterId = at;
+    }
+  }
+  return { rootId, parentId, afterId };
+}
+
+/** Turn a remembered spot into a parent and index that exist now. */
+export function resolvePlacement(place: Placement | null | undefined): { parentId: NodeId; index?: number } | null {
+  const rootId = currentRootId();
+  if (!rootId) return null;
+  const doc = docApi.doc;
+  const parent = place && place.rootId === rootId ? doc.nodes[place.parentId] : undefined;
+  if (!parent) return { parentId: rootId };
+  const after = place!.afterId ? parent.children.indexOf(place!.afterId) : -1;
+  return { parentId: parent.id, index: after >= 0 ? after + 1 : undefined };
+}
+
+interface Box {
+  y: number;
+  h: number;
+}
+
+/**
+ * Boxes of the page's blocks (relative to its padding box) at every breakpoint,
+ * from the live canvas; from the styles when there is no canvas to look at.
+ */
+function measureBlocks(rootId: NodeId, ids: NodeId[]): Record<BreakpointId, Record<NodeId, Box>> {
+  const doc = docApi.doc;
+  const ui = uiApi.state;
+  const saved = { breakpoint: ui.breakpoint, canvasWidth: ui.canvasWidth };
+  const live = typeof document !== 'undefined' && !!document.querySelector('.kc-root');
+  const out: Record<BreakpointId, Record<NodeId, Box>> = {};
+  try {
+    for (const bp of doc.breakpoints) {
+      if (live) flushSync(() => useUI.setState({ breakpoint: bp.id, canvasWidth: bp.width }));
+      const rootEl = live ? elementFor(rootId) : null;
+      const origin = rootEl ? paddingOrigin(rootEl) : null;
+      const boxes: Record<NodeId, Box> = (out[bp.id] = {});
+      for (const id of ids) {
+        const st = resolveStyles(doc, doc.nodes[id], bp.id);
+        if (st.display === 'none') continue;
+        const el = origin ? elementFor(id) : null;
+        const r = el ? worldRectOf(el) : null;
+        if (r) boxes[id] = { y: r.y - origin!.y, h: r.h };
+        else if (!origin) boxes[id] = { y: parsePx(st.top) ?? 0, h: parsePx(st.height) ?? parsePx(st['min-height']) ?? 0 };
+      }
+    }
+  } finally {
+    if (live) flushSync(() => useUI.setState(saved));
+  }
+  return out;
+}
+
+/**
+ * Insert a full-width section into the page (one undo step, or part of the open one).
+ * On a Free page it goes right below the block it follows and the blocks under
+ * that move down by its height, at every breakpoint. When that block shares its
+ * row with something taller, the section goes to the end instead.
+ */
+export function insertSection(sub: Subtree, place: Placement | null, label: string, opts: MutateOptions = {}): void {
+  const to = resolvePlacement(place ? { ...place, parentId: place.rootId } : null);
+  if (!to) return;
+  const rootId = to.parentId;
+  const doc = docApi.doc;
+  const root = doc.nodes[rootId];
+  const base = doc.breakpoints[0]?.id ?? 'base';
+  const node = sub.nodes[sub.rootId];
+  const styles = node.styles.base;
+  if (!styles.width && !styles['max-width']) styles.width = '100%';
+
+  if (layoutModeOf(doc, rootId, base) === 'flow') {
+    docApi.mutate(label, (d) => void insertSubtree(d as KDocument, sub, rootId, to.index), opts);
+    return;
+  }
+
+  // blocks placed by hand; fixed bars and things pinned to the bottom stay where they are
+  const blocks = root.children.filter((id) => {
+    const n = doc.nodes[id];
+    if (!n || n.hidden) return false;
+    const st = resolveStyles(doc, n, base);
+    return st.position === 'absolute' && !(st.bottom && !st.top);
+  });
+  positionAbsolute(sub, 0, 0);
+  if (styles.width !== '100%' || styles['max-width']) Object.assign(styles, { right: '0px', 'margin-left': 'auto', 'margin-right': 'auto' });
+  const rootPos = resolveStyles(doc, root, base).position;
+
+  const own = !useDoc.getState().tx;
+  if (own) docApi.begin(label, { ai: opts.ai });
+  try {
+    docApi.mutate(
+      label,
+      (d) => {
+        if (!rootPos || rootPos === 'static') d.nodes[rootId].styles.base.position = 'relative';
+        insertSubtree(d as KDocument, sub, rootId, to.index);
+      },
+      opts,
+    );
+    const measured = measureBlocks(rootId, [...blocks, sub.rootId]);
+    const anchor = place?.afterId && blocks.includes(place.afterId) ? place.afterId : undefined;
+    const bottom = (b: Box) => b.y + b.h;
+    // a block crossing the line below the anchor would end up under the new section
+    const midPage =
+      !!anchor &&
+      Object.values(measured).every((boxes) => {
+        const a = boxes[anchor];
+        return !!a && blocks.every((id) => id === anchor || !boxes[id] || bottom(boxes[id]) <= bottom(a) + 4 || boxes[id].y >= bottom(a) - 4);
+      });
+
+    docApi.mutate(
+      label,
+      (d) => {
+        const page = d.nodes[rootId];
+        const now = docApi.doc;
+        const tops: Record<NodeId, Record<BreakpointId, string>> = {};
+        const moved = new Set<NodeId>();
+        const heights: { bp: BreakpointId; needed: number; current: number }[] = [];
+        for (const bp of now.breakpoints) {
+          const boxes = measured[bp.id];
+          const rest = blocks.filter((id) => boxes[id]);
+          const added = boxes[sub.rootId];
+          const height = added ? bottom(added) : 0;
+          const cut = midPage ? bottom(boxes[anchor!]) : Math.max(0, ...rest.map((id) => bottom(boxes[id])));
+          (tops[sub.rootId] ??= {})[bp.id] = `${Math.round(cut)}px`;
+          let end = cut + height;
+          for (const id of rest) {
+            const top = parsePx(resolveStyles(now, now.nodes[id], bp.id).top) ?? boxes[id].y;
+            const below = midPage && id !== anchor && boxes[id].y >= cut - 4;
+            if (below) moved.add(id);
+            (tops[id] ??= {})[bp.id] = `${Math.round(below ? top + height : top)}px`;
+            end = Math.max(end, bottom(boxes[id]) + (below ? height : 0));
+          }
+          const st = resolveStyles(now, now.nodes[rootId], bp.id);
+          if (parsePx(st.height) == null) heights.push({ bp: bp.id, needed: Math.ceil(end), current: parsePx(st['min-height']) ?? 0 });
+        }
+        for (const id of [sub.rootId, ...moved]) {
+          for (const [bp, top] of Object.entries(tops[id])) (d.nodes[id].styles[bp] ??= {}).top = top;
+        }
+        // absolute blocks don't stretch the page: give it room for them
+        if (heights.some((h) => h.needed > h.current)) {
+          for (const h of heights) (page.styles[h.bp] ??= {})['min-height'] = `${Math.max(h.needed, h.current)}px`;
+        }
+        if (!midPage) page.children.push(...page.children.splice(page.children.indexOf(sub.rootId), 1));
+      },
+      opts,
+    );
+  } finally {
+    if (own) docApi.commit(label);
+  }
+}
+
 /**
  * Insert one or more built subtrees at the insertion target as ONE history step
  * and select them. In freeform parents roots are absolutely positioned: centered
@@ -171,18 +368,23 @@ export function insertSubtrees(
   return ids;
 }
 
-/** Pan the canvas so a freshly inserted node is visible (no-op when already in view). */
-export function revealNode(id: NodeId) {
+/**
+ * Pan the canvas so a freshly inserted node is visible (no-op when already in view).
+ * With `fromTop` (sections) its beginning has to be in the upper part of the view.
+ */
+export function revealNode(id: NodeId, fromTop = false) {
   requestAnimationFrame(() => {
     const vp = document.querySelector<HTMLElement>('.kc-viewport');
     const el = document.querySelector<HTMLElement>(`.kc-root [data-kid="${cssEscape(id)}"]`);
     if (!vp || !el) return;
     const v = vp.getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    const visible = r.bottom > v.top + 40 && r.top < v.bottom - 40 && r.right > v.left + 40 && r.left < v.right - 40;
+    const visible = fromTop
+      ? r.top >= v.top && r.top <= v.top + v.height * 0.5
+      : r.bottom > v.top + 40 && r.top < v.bottom - 40 && r.right > v.left + 40 && r.left < v.right - 40;
     if (visible) return;
     const { panX, panY } = uiApi.state.viewport;
-    const dy = r.top + Math.min(r.height, v.height * 0.6) / 2 - (v.top + v.height / 2);
+    const dy = fromTop ? r.top - (v.top + Math.min(80, v.height * 0.1)) : r.top + Math.min(r.height, v.height * 0.6) / 2 - (v.top + v.height / 2);
     const dx = r.width > v.width ? 0 : r.left + r.width / 2 - (v.left + v.width / 2);
     uiApi.state.setViewport({ panX: panX - dx, panY: panY - dy });
   });

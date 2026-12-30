@@ -10,6 +10,8 @@ import { useDoc } from '@/core/store/docStore';
 import { effectiveShortcut, getCommands, registerCommands, subscribeCommands, type Command } from '@/features/shortcuts/shortcuts';
 import { Kbd } from '@/ui/primitives';
 import { getSubtreeIds } from '@/core/model/tree';
+import { getInternalClipboard } from '@/features/clipboard/clipboard';
+import { platform } from '@/platform';
 import './command.css';
 
 let snapshot: Command[] = [];
@@ -29,8 +31,28 @@ function subscribe(cb: () => void) {
   });
 }
 
+/** Commands that stay registered (their shortcut is harmless) but would do nothing right now. */
+const APPLIES: Record<string, (clipboard: boolean) => boolean> = {
+  'edit.undo': () => useDoc.getState().past.length > 0,
+  'edit.redo': () => useDoc.getState().future.length > 0,
+  'view.zoomSelection': () => useUI.getState().selection.length > 0,
+  'edit.paste': (clipboard) => clipboard || !!getInternalClipboard(),
+};
+
 export function installCommandPalette() {
-  return registerCommands([
+  // closing the palette puts the focus back where it was
+  let returnTo: HTMLElement | null = null;
+  const offFocus = useUI.subscribe((s, p) => {
+    if (s.commandOpen === p.commandOpen) return;
+    if (s.commandOpen) returnTo = document.activeElement as HTMLElement | null;
+    else {
+      const el = returnTo;
+      requestAnimationFrame(() => {
+        if (el?.isConnected && el !== document.body && document.activeElement === document.body) el.focus({ preventScroll: true });
+      });
+    }
+  });
+  const off = registerCommands([
     {
       id: 'app.commandPalette',
       title: 'Command palette',
@@ -54,6 +76,10 @@ export function installCommandPalette() {
       run: () => useUI.getState().set({ settingsOpen: true }),
     },
   ]);
+  return () => {
+    offFocus();
+    off();
+  };
 }
 
 export function CommandPalette() {
@@ -61,15 +87,23 @@ export function CommandPalette() {
   const route = useUI((s) => s.route);
   const commands = useSyncExternalStore(subscribe, getSnapshot);
   const [query, setQuery] = useState('');
+  // whether the system clipboard holds anything (only asked for on the desktop: no permission prompt)
+  const [clipboard, setClipboard] = useState(true);
 
   useEffect(() => {
-    if (open) setQuery('');
+    if (!open) return;
+    setQuery('');
+    if (platform.kind === 'web') return;
+    void navigator.clipboard
+      ?.read()
+      .then((items) => setClipboard(items.some((i) => i.types.length > 0)))
+      .catch(() => setClipboard(true));
   }, [open]);
 
   const close = () => useUI.getState().set({ commandOpen: false });
 
   const groups = useMemo(() => {
-    const visible = commands.filter((c) => c.id !== 'app.commandPalette' && (!c.when || safeWhen(c)));
+    const visible = commands.filter((c) => c.id !== 'app.commandPalette' && safeWhen(c) && (APPLIES[c.id]?.(clipboard) ?? true));
     const map = new Map<string, Command[]>();
     for (const c of visible) {
       const g = c.group ?? 'Other';
@@ -78,7 +112,7 @@ export function CommandPalette() {
     }
     return [...map.entries()];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commands, open]);
+  }, [commands, open, clipboard]);
 
   const layers = useMemo(() => {
     if (!open || route !== 'editor' || query.trim().length < 1) return [];

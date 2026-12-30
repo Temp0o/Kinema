@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Layers, Image as ImageIcon, SlidersHorizontal, Sparkles, Zap, MousePointer2, Hand, Square, Type, ChevronDown, Clapperboard, Code2, X, PanelLeft, PanelRight } from 'lucide-react';
+import { viewportEl } from '@/features/canvas/measure';
 import { useUI, savePref, type Tool } from '@/core/store/uiStore';
 import { TitleBar, setWorkspaceMode } from './TitleBar';
 import { Canvas } from '@/features/canvas/Canvas';
@@ -18,6 +19,8 @@ import { IconButton, Tooltip } from '@/ui/primitives';
 import { LayoutModeSwitch } from '@/features/layout/layoutUi';
 import './shell.css';
 
+const MIN_CANVAS = { w: 420, h: 280 };
+
 function Resizer({ side }: { side: 'left' | 'right' | 'bottom' }) {
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -28,7 +31,11 @@ function Resizer({ side }: { side: 'left' | 'right' | 'bottom' }) {
       const start = side === 'bottom' ? e.clientY : e.clientX;
       const startSize = side === 'left' ? ui.leftWidth : side === 'right' ? ui.rightWidth : ui.bottomHeight;
       const key = side === 'left' ? 'leftWidth' : side === 'right' ? 'rightWidth' : 'bottomHeight';
-      const [min, max] = side === 'bottom' ? [140, 560] : [220, 480];
+      // never let a panel squeeze the canvas away: it keeps at least this much
+      const canvas = viewportEl();
+      const spare = canvas ? (side === 'bottom' ? canvas.clientHeight - MIN_CANVAS.h : canvas.clientWidth - MIN_CANVAS.w) : Infinity;
+      const [min, most] = side === 'bottom' ? [140, 560] : [220, 480];
+      const max = Math.max(min, Math.min(most, startSize + spare));
       const move = (ev: PointerEvent) => {
         const cur = side === 'bottom' ? ev.clientY : ev.clientX;
         const delta = side === 'left' ? cur - start : start - cur;
@@ -171,6 +178,16 @@ export function EditorShell() {
   const workspace = preview ? 'preview' : mode;
   const showCode = mode === 'design' && bottomPanel === 'code';
 
+  // The canvas doesn't take focus when clicked: give it up, or Escape would still be meant for the assistant.
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (el?.closest('.k-assistant') && !(e.target as HTMLElement).closest('.k-assistant')) el.blur();
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  }, []);
+
   return (
     <div className="k-editor" data-mode={workspace}>
       <TitleBar />
@@ -237,7 +254,18 @@ export function EditorShell() {
         )}
 
         {assistant && (
-          <aside className="k-assistant" aria-label="AI assistant">
+          <aside
+            className="k-assistant"
+            aria-label="AI assistant"
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              // second Escape: the first one left the prompt and put the focus on the drawer itself
+              if (e.key !== 'Escape' || e.defaultPrevented || e.target !== e.currentTarget) return;
+              e.preventDefault();
+              e.stopPropagation();
+              useUI.getState().set({ assistantOpen: false });
+            }}
+          >
             <PanelHead icon={<Sparkles />} title="AI assistant">
               <IconButton label="Close assistant" size="sm" onClick={() => useUI.getState().set({ assistantOpen: false })} style={{ marginLeft: 'auto' }}>
                 <X />

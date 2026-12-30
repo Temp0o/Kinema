@@ -14,7 +14,8 @@ const PREVIEW_W = 1280;
 
 /** Shadow-root stylesheet: reset + token vars + item css, with in-preview motion paused-by-default avoided. */
 function shadowCss(vars: string, item: CatalogItem): string {
-  return `:host { all: initial; display: block; }
+  // "all: initial" would undo the card's pointer-events: a click on a previewed label then inserted the item twice
+  return `:host { all: initial; display: block; pointer-events: none; }
 .k-prev { ${vars} font-family: var(--k-font-body); color: var(--k-text); line-height: 1.5; -webkit-font-smoothing: antialiased; background-color: transparent; }
 ${RESET}
 .k-prev a, .k-prev button, .k-prev input, .k-prev select, .k-prev textarea { pointer-events: none; }

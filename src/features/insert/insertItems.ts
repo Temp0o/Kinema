@@ -1,9 +1,10 @@
 /** Building and inserting library items (catalog sections/components and icons). */
-import { buildCatalogItem, type CatalogItem } from '@/core/catalog';
+import { buildCatalogItem, type CatalogCategoryId, type CatalogItem } from '@/core/catalog';
 import { createNode } from '@/core/model/factory';
 import { docApi } from '@/core/store/docStore';
 import { measureItem } from './ItemPreview';
-import { insertSubtrees, type Subtree } from './placement';
+import { insertSection, insertSubtrees, revealNode, sectionPlacement, type Subtree } from './placement';
+import { uiApi } from '@/core/store/uiStore';
 import type { IconEntry } from './iconSet';
 import './insert.css';
 
@@ -38,9 +39,18 @@ export function iconSubtree(entry: IconEntry): Subtree {
   return { rootId: node.id, nodes: { [node.id]: node } };
 }
 
+/** The Library's "Sections": page blocks, never put inside one another. */
+export const SECTION_CATS: CatalogCategoryId[] = ['hero', 'navigation', 'content', 'cards', 'forms', 'feedback', 'data'];
+
 export function insertCatalogItem(item: CatalogItem) {
-  const size = measureItem(item);
-  insertSubtrees([{ sub: buildItem(item), size }], { label: `Insert ${item.name}` });
+  const sub = buildItem(item);
+  if (!SECTION_CATS.includes(item.category)) return void insertSubtrees([{ sub, size: measureItem(item) }], { label: `Insert ${item.name}` });
+  const root = sub.nodes[sub.rootId].styles.base;
+  // small widgets without a width of their own stay their own size instead of stretching
+  if (!root.width && !root['max-width']) root.width = 'fit-content';
+  insertSection(sub, sectionPlacement(), `Insert ${item.name}`);
+  uiApi.state.select([sub.rootId]);
+  revealNode(sub.rootId, true);
 }
 
 export function insertIcon(entry: IconEntry) {

@@ -9,6 +9,7 @@ import { Sparkles, Square } from 'lucide-react';
 import type { NodeId } from '@/core/model/types';
 import { useUI } from '@/core/store/uiStore';
 import { Button } from '@/ui/primitives';
+import { fieldKeys } from '@/features/command/fieldKeys';
 import { phaseShortLabel, useAI, useResolvedModel } from './aiStore';
 import './ai.css';
 
@@ -54,11 +55,11 @@ export function AIMotionPrompt({ ids, compact = false }: { ids: NodeId[]; compac
           disabled={!ready || running}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            e.stopPropagation();
             if (e.key === 'Enter') {
               e.preventDefault();
+              e.stopPropagation();
               submit();
-            }
+            } else fieldKeys(e);
           }}
           data-testid="ai-motion-input"
         />

@@ -388,6 +388,8 @@ function registerIpc() {
             if (done) break;
             if (!e.sender.isDestroyed()) e.sender.send(`http:chunk:${id}`, dec.decode(value, { stream: true }));
           }
+          // the reply to this call can overtake chunks still on their way: mark where they end
+          if (!e.sender.isDestroyed()) e.sender.send(`http:chunk:${id}`, null);
           return { ok: res.ok, status: res.status, text: '' };
         }
         return { ok: res.ok, status: res.status, text: await res.text() };

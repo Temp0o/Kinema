@@ -65,7 +65,8 @@ export function isAbortError(e: unknown): boolean {
 export function normalizeBaseUrl(url: string): string {
   let u = url.trim();
   if (!u) return DEFAULT_BASE_URL;
-  if (!/^https?:\/\//i.test(u)) u = `http://${u}`;
+  // another scheme is kept as typed so that it can be reported, not turned into "http://ftp://…"
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = `http://${u}`;
   return u.replace(/\/+$/, '').replace(/\/api$/, '');
 }
 
@@ -89,6 +90,18 @@ export function setOllamaBaseUrl(url: string): string {
   return u;
 }
 
+/** Why this can't be a server address, in plain words (null when it can). */
+export function addressProblem(url: string): string | null {
+  const example = `Use something like ${DEFAULT_BASE_URL}.`;
+  try {
+    // Chromium's URL parser lets spaces through
+    const u = new URL(/\s/.test(url) ? '' : url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? null : `“${url}” is not a web address. ${example}`;
+  } catch {
+    return `“${url.replace(/^http:\/\//, '')}” is not a server address. ${example}`;
+  }
+}
+
 // ─── Transport ───────────────────────────────────────────────────────────────
 
 interface Timeouts {
@@ -107,6 +120,9 @@ async function send(
   onChunk?: (t: string) => void,
 ): Promise<HttpResponse> {
   if (signal?.aborted) throw new OllamaAbortedError();
+  const problem = addressProblem(baseUrl);
+  if (problem) throw new OllamaBadResponseError(problem);
+  let replying = false;
   const ctrl = new AbortController();
   let timedOut: string | null = null;
   let chunkErr: unknown = null;
@@ -134,6 +150,7 @@ async function send(
       },
       onChunk
         ? (t) => {
+            replying = true;
             bump();
             if (chunkErr) return;
             try {
@@ -153,6 +170,10 @@ async function send(
     if (signal?.aborted) throw new OllamaAbortedError();
     if (timedOut) throw new OllamaTimeoutError(timedOut, timedOut === 'connecting' ? timeouts.firstByteMs : (timeouts.idleMs ?? 0));
     if (e instanceof OllamaError) throw e;
+    // the desktop app refuses addresses outside this computer and network; say why
+    const refused = /Host "[^"]*" is not on this machine[\s\S]*|Credentials in URLs are not allowed/.exec(e instanceof Error ? e.message : '');
+    if (refused) throw new OllamaBadResponseError(refused[0]);
+    if (replying) throw new OllamaBadResponseError('The connection to Ollama was lost while it was replying. Check that Ollama is still running, then try again.');
     throw new OllamaNotRunningError(baseUrl, e);
   } finally {
     clearTimeout(timer);
@@ -170,6 +191,11 @@ function errorFromBody(status: number, text: string, model?: string): OllamaErro
   }
   if (model && (status === 404 || /not found|pull/i.test(msg))) return new OllamaModelMissingError(model);
   return new OllamaBadResponseError(`Ollama error ${status}${msg ? `: ${msg.slice(0, 200)}` : ''}`);
+}
+
+/** An error Ollama reported in the middle of a reply. */
+function replyError(message: string, model: string): OllamaError {
+  return /not found|pull/i.test(message) ? new OllamaModelMissingError(model) : new OllamaBadResponseError(`Ollama stopped with an error: ${message.slice(0, 200)}`);
 }
 
 function parseJson<T>(res: HttpResponse, what: string): T {
@@ -436,10 +462,11 @@ export async function chat(
   let tokens = 0;
   let final: ChatChunk | null = null;
   let streamError: string | null = null;
+  let raw = '';
   const parser = createNdjsonParser<ChatChunk>((c) => {
     if (c.error) {
-      streamError = c.error;
-      throw errorFromBody(404, JSON.stringify({ error: c.error }), /not found|pull/i.test(c.error) ? req.model : undefined);
+      streamError = String(c.error);
+      return;
     }
     const delta = c.message?.content ?? '';
     const th = c.message?.thinking ?? '';
@@ -460,20 +487,26 @@ export async function chat(
     { method: 'POST', body: buildChatBody(req) },
     { firstByteMs: opts.firstByteTimeoutMs ?? 180_000, idleMs: opts.idleTimeoutMs ?? 90_000 },
     signal,
-    (t) => parser.push(t),
-  );
-  if (!res.ok) {
-    // non-streamed error body (Electron returns it as text; web streams it through the parser)
-    if (res.text) throw errorFromBody(res.status, res.text, req.model);
-    if (!streamError) throw errorFromBody(res.status, '', res.status === 404 ? req.model : undefined);
-  }
+    (t) => {
+      if (raw.length < 4000) raw += t;
+      parser.push(t);
+    },
+  ).catch((e) => {
+    // Ollama said what was wrong and then went silent or hung up: its words matter more
+    if (streamError && !signal?.aborted) throw replyError(streamError, req.model);
+    throw e;
+  });
   try {
     parser.end();
   } catch (e) {
     if (e instanceof OllamaError) throw e;
   }
+  // an error body arrives as text, or (streamed, as in the desktop app) through the chunks
+  if (!res.ok) throw errorFromBody(res.status, res.text || raw, req.model);
+  if (streamError) throw replyError(streamError, req.model);
   filter.end();
   const done = final as ChatChunk | null;
+  if (!done) throw new OllamaBadResponseError('The reply stopped before it was finished. Check that Ollama is still running, then try again.');
   const tps = done?.eval_count && done.eval_duration ? done.eval_count / (done.eval_duration / 1e9) : undefined;
   return {
     content: filter.content.trim(),
