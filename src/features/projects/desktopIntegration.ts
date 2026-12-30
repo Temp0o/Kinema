@@ -7,12 +7,14 @@ import { platform } from '@/platform';
 import { useDoc } from '@/core/store/docStore';
 import { useUI } from '@/core/store/uiStore';
 import { flushLibrary } from '@/features/library/libraryStore';
+import { commitTextEditing } from '@/features/canvas/textEditing';
 import { sessionRestored } from './sessionRestore';
 import { closeProject, currentProject, importKinemaBytes, openProject, saveCurrent } from './projectService';
 
 /** Write everything unsaved to disk. Resolves to false when the open project could not be saved. */
 export async function saveAllWork(): Promise<boolean> {
-  // commit an in-progress inline text edit (it commits on blur)
+  // blur alone is not enough for canvas text: an unfocused window keeps the editor open
+  commitTextEditing();
   (document.activeElement as HTMLElement | null)?.blur?.();
   const doc = useDoc.getState();
   if (doc.tx) doc.commitTransaction();

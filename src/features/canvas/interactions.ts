@@ -4,10 +4,11 @@
  * frame height handle. Each drag is one history step (transaction); Escape
  * cancels.
  */
+import type { Draft } from 'immer';
 import type { NodeId, KDocument, KNode } from '@/core/model/types';
 import { docApi } from '@/core/store/docStore';
 import { uiApi } from '@/core/store/uiStore';
-import { currentRootId, duplicateNodes } from '@/core/store/actions';
+import { currentRootId, duplicateNodes, setResponsive } from '@/core/store/actions';
 import { createNode } from '@/core/model/factory';
 import { insertSubtree, moveNode, pruneDescendants, sortByTreeOrder } from '@/core/model/tree';
 import { parsePx, parseRotate, resolveStyles } from '@/core/style/style';
@@ -37,6 +38,9 @@ import { containerAt, containerInfo, flowDrop, isInWorld, pathFromElement, type 
 import { clientToScreen, clientToWorld, elementFor, isAbsoluteEl, nodeRotation, paddingOrigin, viewportEl, worldRectFor, worldRectOf } from './measure';
 import { editingElement, commitTextEditing, startTextEditing } from './textEditing';
 import { placeAbsolute, stripPosition, writeStyle } from './styleWrite';
+import { releaseFocus } from './focus';
+import { editComponent, replaceInstanceImage } from '@/features/components/componentActions';
+import { offsetsInParent } from './breakpoints';
 
 const DRAG_THRESHOLD = 3;
 const SNAP_PX = 5;
@@ -186,6 +190,7 @@ export function canvasPointerDown(e: React.PointerEvent<HTMLElement>) {
     if (editEl.contains(target)) return; // caret placement inside the editor
     commitTextEditing();
   }
+  releaseFocus();
   if (target.closest('.kc-overlay [data-handle], .kc-overlay [data-rotate], .kc-overlay [data-frame-handle]')) return;
   const ui = uiApi.state;
   const space = useCanvas.getState().spaceHeld;
@@ -318,7 +323,8 @@ export function canvasDoubleClick(e: React.MouseEvent<HTMLElement>) {
   if (uiApi.state.tool !== 'select' || useCanvas.getState().spaceHeld) return;
   const editEl = editingElement();
   if (editEl) return;
-  const target = document.elementFromPoint(e.clientX, e.clientY);
+  // selection handles can cover a small layer: look through the overlay
+  const target = document.elementsFromPoint(e.clientX, e.clientY).find((el) => !el.closest('.kc-overlay'));
   if (!target || !isInWorld(target)) return;
   const doc = docApi.doc;
   const rootId = currentRootId();
@@ -329,12 +335,26 @@ export function canvasDoubleClick(e: React.MouseEvent<HTMLElement>) {
   const current = sel.length === 1 && path.includes(sel[0]) ? sel[0] : pickTarget(doc.nodes, rootId, path, openSet(doc.nodes, rootId, sel));
   if (!current) return;
   const n = doc.nodes[current];
+  if (n.type === 'instance' && !n.locked) {
+    openInstance(n, target, { x: e.clientX, y: e.clientY });
+    return;
+  }
   if (isEditableText(n) && !n.locked) {
     startTextEditing(current, { caret: { x: e.clientX, y: e.clientY } });
     return;
   }
   const next = drillTarget(doc.nodes, path, current);
   if (next) uiApi.state.select([next]);
+}
+
+/** Double-click on an instance: override its text or image, anywhere else edit the component. */
+function openInstance(inst: KNode, target: Element, caret: Point) {
+  const el = target.closest<HTMLElement>('[data-kmid]');
+  // layers of a nested instance belong to that component, not to this instance
+  const master = el && el.dataset.kinst === inst.id ? docApi.doc.nodes[el.dataset.kmid!] : undefined;
+  if (master && isEditableText(master)) startTextEditing(inst.id, { caret, master: master.id });
+  else if (master?.type === 'image') void replaceInstanceImage(inst.id, master.id);
+  else if (inst.props.componentId) editComponent(inst.props.componentId, { fromInstanceId: inst.id });
 }
 
 /** Enter on a selected text leaf starts editing (selecting the whole text). */
@@ -639,6 +659,9 @@ function applyDrop(items: MoveItem[], info: ContainerInfo, index: number | null,
       if (contiguous && index >= cur[0] && index <= cur[cur.length - 1] + 1) return;
     }
   }
+  // left/top at the other breakpoints are relative to the old parent: re-express them
+  const moved = info.mode === 'free' ? items.filter((i) => i.parent !== info.id).map((i) => i.id) : [];
+  const elsewhere = moved.length ? offsetsInParent(info.id, moved) : null;
   docApi.mutate('Move', (d) => {
     let at = index ?? undefined;
     for (const it of items) {
@@ -660,6 +683,7 @@ function applyDrop(items: MoveItem[], info: ContainerInfo, index: number | null,
         const ml = el ? parseFloat(getComputedStyle(el).marginLeft) || 0 : 0;
         const mt = el ? parseFloat(getComputedStyle(el).marginTop) || 0 : 0;
         placeAbsolute(n, b, world.x - origin.x - ml, world.y - origin.y - mt);
+        if (elsewhere && moved.includes(it.id)) keepOtherBreakpoints(n, it.id, b, elsewhere);
       }
     }
     if (info.mode === 'free' && containerStatic) {
@@ -669,11 +693,34 @@ function applyDrop(items: MoveItem[], info: ContainerInfo, index: number | null,
   });
 }
 
+/** True once the pointer has really moved, so a plain click on a handle changes nothing. */
+function dragGate(x: number, y: number) {
+  let open = false;
+  return (p: Point) => (open ||= Math.hypot(p.x - x, p.y - y) > DRAG_THRESHOLD);
+}
+
+/** Write a re-parented node's left/top at the breakpoints other than the one being edited. */
+export function keepOtherBreakpoints(n: Draft<KNode>, id: NodeId, active: string, elsewhere: NonNullable<ReturnType<typeof offsetsInParent>>) {
+  const order = docApi.doc.breakpoints.map((b) => b.id);
+  for (const [prop, axis] of [['left', 'x'], ['top', 'y']] as const) {
+    const values = Object.fromEntries(order.map((bp) => [bp, bp === active || !elsewhere[bp]?.[id] ? resolved(n, bp, prop) : `${Math.round(elsewhere[bp][id][axis])}px`]));
+    setResponsive(n, prop, values, order);
+  }
+}
+
+function resolved(n: Draft<KNode>, bp: string, prop: string): string | undefined {
+  const order = docApi.doc.breakpoints.map((b) => b.id);
+  let value: string | undefined;
+  for (const id of order.slice(0, order.indexOf(bp) + 1)) value = n.styles[id]?.[prop] ?? value;
+  return value;
+}
+
 // ─── Resize ─────────────────────────────────────────────────────────────────
 
 export function startResize(e: React.PointerEvent<HTMLElement>, handle: string) {
   e.preventDefault();
   e.stopPropagation();
+  releaseFocus();
   const dir = HANDLES[handle];
   if (!dir) return;
   const ids = editableSelection();
@@ -693,11 +740,16 @@ export function startResize(e: React.PointerEvent<HTMLElement>, handle: string) 
   const w0 = clientToWorld(e.clientX, e.clientY);
   const textIds = new Set(items.filter((i) => doc.nodes[i.id]?.type === 'text').map((i) => i.id));
 
+  const dragged = dragGate(e.clientX, e.clientY);
+  // text and component instances keep the untouched dimension automatic
+  const autoIds = new Set(items.filter((i) => doc.nodes[i.id]?.type === 'instance').map((i) => i.id));
+
   docApi.begin('Resize');
   useCanvas.getState().set({ gesture: 'resize', cursor: (e.currentTarget as HTMLElement).style.cursor || null });
 
   runGesture(e.pointerId, e.currentTarget, { x: e.clientX, y: e.clientY }, modsOf(e), {
     move: (client, m) => {
+      if (!dragged(client)) return;
       const w = clientToWorld(client.x, client.y);
       const delta = { x: w.x - w0.x, y: w.y - w0.y };
       const g = gridSize();
@@ -712,7 +764,7 @@ export function startResize(e: React.PointerEvent<HTMLElement>, handle: string) 
           const n = d.nodes[it.id];
           if (!n) continue;
           const r = single ? next : mapRectBetween(it.rect, bounds, next);
-          const isText = textIds.has(it.id);
+          const isText = textIds.has(it.id) || autoIds.has(it.id);
           if (dir.hx || !isText) writeStyle(n, b, 'width', `${Math.max(1, Math.round(r.w))}px`);
           if (dir.hy || !isText) writeStyle(n, b, 'height', `${Math.max(1, Math.round(r.h))}px`);
           if (it.abs) {
@@ -740,6 +792,7 @@ export function startResize(e: React.PointerEvent<HTMLElement>, handle: string) 
 export function startRotate(e: React.PointerEvent<HTMLElement>) {
   e.preventDefault();
   e.stopPropagation();
+  releaseFocus();
   const ids = editableSelection();
   const items = ids.map(measureItem).filter((x): x is MoveItem => !!x);
   if (!items.length) return;
@@ -748,10 +801,12 @@ export function startRotate(e: React.PointerEvent<HTMLElement>) {
   const center = rectCenter(bounds);
   const start = clientToWorld(e.clientX, e.clientY);
   const startRot = single ? items[0].rot : 0;
+  const dragged = dragGate(e.clientX, e.clientY);
   docApi.begin('Rotate');
   useCanvas.getState().set({ gesture: 'rotate', cursor: (e.currentTarget as HTMLElement).style.cursor || null });
   runGesture(e.pointerId, e.currentTarget, { x: e.clientX, y: e.clientY }, modsOf(e), {
     move: (client, m) => {
+      if (!dragged(client)) return;
       const w = clientToWorld(client.x, client.y);
       const angle = rotateDrag(startRot, center, start, w, m.shift ? 15 : null);
       const b = bp();
@@ -828,7 +883,8 @@ function startDraw(e: React.PointerEvent<HTMLElement>, tool: 'box' | 'text') {
 }
 
 function insertInto(info: ContainerInfo, origin: Point, node: KNode, rect: Rect | null, point: Point, label: string) {
-  const b = bp();
+  // a new layer exists at every breakpoint, so its geometry goes on the base one
+  const b = 'base';
   const containerStatic = getComputedStyle(info.el).position === 'static';
   if (info.mode === 'flow') {
     const { index } = flowDrop(info, point, new Set());
@@ -879,8 +935,7 @@ function createText(info: ContainerInfo, origin: Point, rect: Rect | null, point
   docApi.begin('Add text');
   if (rect) insertInto(info, origin, node, { ...rect, h: lh }, point, 'Add text');
   else if (info.mode === 'free') {
-    const b = bp();
-    placeAbsolute(node, b, at!.x - origin.x, at!.y - origin.y);
+    placeAbsolute(node, 'base', at!.x - origin.x, at!.y - origin.y);
     const containerStatic = getComputedStyle(info.el).position === 'static';
     docApi.mutate('Add text', (d) => {
       insertSubtree(d as KDocument, { rootId: node.id, nodes: { [node.id]: node } }, info.id);
@@ -895,6 +950,7 @@ function createText(info: ContainerInfo, origin: Point, rect: Rect | null, point
 export function startFrameHeight(e: React.PointerEvent<HTMLElement>) {
   e.preventDefault();
   e.stopPropagation();
+  releaseFocus();
   const rootId = currentRootId();
   const rootEl = elementFor(rootId);
   if (!rootId || !rootEl) return;
@@ -902,10 +958,12 @@ export function startFrameHeight(e: React.PointerEvent<HTMLElement>) {
   const y0 = e.clientY;
   const doc = docApi.doc;
   const hasHeight = parsePx(resolveStyles(doc, doc.nodes[rootId], bp()).height) != null;
+  const dragged = dragGate(e.clientX, e.clientY);
   docApi.begin('Resize frame');
   useCanvas.getState().set({ gesture: 'height', cursor: 'ns-resize', frameHeight: startH });
   runGesture(e.pointerId, e.currentTarget, { x: e.clientX, y: e.clientY }, modsOf(e), {
     move: (client, m) => {
+      if (!dragged(client)) return;
       let h = startH + (client.y - y0) / zoom();
       const g = gridSize();
       if (m.shift) h = snapToGrid(h, 100);

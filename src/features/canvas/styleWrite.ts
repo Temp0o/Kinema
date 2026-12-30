@@ -22,18 +22,26 @@ export function stripPosition(n: Draft<KNode>) {
   }
 }
 
-/** Make a node absolutely positioned at (left, top) — responsive left/top overrides are dropped. */
+/**
+ * Make a node absolutely positioned at (left, top) — narrower-breakpoint left/top overrides are
+ * dropped. Below the base breakpoint the wider layout keeps its own position, or gets this one
+ * when it has none (a layer must not land in the corner on desktop).
+ */
 export function placeAbsolute(n: Draft<KNode>, bp: BreakpointId, left: number, top: number) {
   for (const b of Object.keys(n.styles)) {
-    if (b === bp) continue;
+    if (b === bp || b === 'base') continue;
     delete n.styles[b].left;
     delete n.styles[b].top;
     delete n.styles[b].right;
     delete n.styles[b].bottom;
-    if (b !== 'base' && Object.keys(n.styles[b]).length === 0) delete n.styles[b];
+    if (Object.keys(n.styles[b]).length === 0) delete n.styles[b];
   }
   writeStyle(n, 'base', 'position', 'absolute');
-  if (bp !== 'base') writeStyle(n, bp, 'position', 'absolute');
+  if (bp !== 'base') {
+    writeStyle(n, bp, 'position', 'absolute');
+    n.styles.base.left ??= `${Math.round(left)}px`;
+    n.styles.base.top ??= `${Math.round(top)}px`;
+  }
   writeStyle(n, bp, 'left', `${Math.round(left)}px`);
   writeStyle(n, bp, 'top', `${Math.round(top)}px`);
   writeStyle(n, bp, 'right', null);

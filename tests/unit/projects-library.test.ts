@@ -46,7 +46,7 @@ const strip = (n: KNode) => ({ type: n.type, name: n.name, props: n.props, state
 describe('components', () => {
   beforeEach(freshDoc);
 
-  it('creates a component: master keeps visuals, instance keeps placement', () => {
+  it('creates a component: master keeps visuals and size, instance keeps placement', () => {
     const { root } = freshDoc();
     const { card, title } = buildCard(root);
     const before = useDoc.getState().past.length;
@@ -64,8 +64,12 @@ describe('components', () => {
     const inst = doc.nodes[instId];
     expect(inst.type).toBe('instance');
     expect(inst.props.componentId).toBe(compId);
-    expect(inst.styles.base).toEqual({ position: 'absolute', left: '40px', top: '60px', width: '320px', height: '200px' });
-    expect(inst.styles.mobile).toEqual({ left: '10px', width: '300px' });
+    // no copy of the size: the instance follows the master until it is resized itself
+    expect(inst.styles.base).toEqual({ position: 'absolute', left: '40px', top: '60px' });
+    expect(inst.styles.mobile).toEqual({ left: '10px' });
+    const rendered = mergeInstanceRootStyles(master.styles as Record<string, StyleMap>, inst.styles as Record<string, StyleMap>, doc.breakpoints);
+    expect(rendered.base).toMatchObject({ width: '320px', height: '200px' });
+    expect(rendered.mobile).toMatchObject({ width: '300px' });
     expect(master.styles.mobile).toEqual({ width: '300px', 'border-radius': '8px' });
     expect(doc.nodes[title.id].parent).toBe(card.id);
     expect(useUI.getState().selection).toEqual([instId]);

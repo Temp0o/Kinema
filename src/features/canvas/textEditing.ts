@@ -10,10 +10,16 @@ import { docApi, useDoc } from '@/core/store/docStore';
 import { uiApi } from '@/core/store/uiStore';
 import { removeNode } from '@/core/model/tree';
 import type { KDocument, NodeId } from '@/core/model/types';
+import { effectiveShortcut, eventCombo } from '@/features/shortcuts/shortcuts';
+import { setInstanceTextOverrideInDraft } from '@/features/components/componentModel';
 import { sanitizeRich } from './sanitize';
+import { useCanvas } from './canvasStore';
 
 interface Session {
+  /** the text layer, or the component instance whose text is being overridden */
   id: NodeId;
+  /** the master layer overridden in that instance */
+  master?: NodeId;
   el: HTMLElement | null;
   initial: string;
   html: string;
@@ -39,14 +45,49 @@ export function editingElement(): HTMLElement | null {
  * at the click point; otherwise the whole text is selected. `ownsTx` means the
  * caller opened a transaction that the session commits (or cancels if empty).
  */
-export function startTextEditing(id: NodeId, opts: { caret?: { x: number; y: number }; selectAll?: boolean; ownsTx?: boolean } = {}) {
+export function startTextEditing(id: NodeId, opts: { caret?: { x: number; y: number }; selectAll?: boolean; ownsTx?: boolean; master?: NodeId } = {}) {
   const n = docApi.doc.nodes[id];
   if (!n) return;
-  if (session && session.id !== id) commitTextEditing();
+  if (session && (session.id !== id || session.master !== opts.master)) commitTextEditing();
   pendingCaret = opts.caret ?? null;
   pendingSelectAll = opts.selectAll ?? !opts.caret;
-  session = { id, el: null, initial: n.props.text ?? '', html: n.props.text ?? '', ownsTx: !!opts.ownsTx };
+  const text = textOf(id, opts.master);
+  session = { id, master: opts.master, el: null, initial: text, html: text, ownsTx: !!opts.ownsTx };
+  useCanvas.getState().set({ instanceEdit: opts.master ? { instanceId: id, masterId: opts.master } : null });
   uiApi.set({ selection: [id], editingTextId: id, hoverId: null });
+}
+
+/** The text currently shown: a layer's own, or an instance's override of a master layer. */
+function textOf(id: NodeId, master?: NodeId): string {
+  const doc = docApi.doc;
+  if (!master) return doc.nodes[id]?.props.text ?? '';
+  return doc.nodes[id]?.overrides?.[master]?.text ?? doc.nodes[master]?.props.text ?? '';
+}
+
+function endSession() {
+  session = null;
+  if (useCanvas.getState().instanceEdit) useCanvas.getState().set({ instanceEdit: null });
+}
+
+/** Write an instance override; emptied text goes back to the component's own. */
+function writeOverride(s: Session, html: string, coalesceKey?: string) {
+  const master = s.master!;
+  const next = html || (docApi.doc.nodes[master]?.props.text ?? '');
+  if (next === textOf(s.id, master)) return;
+  docApi.mutate('Edit instance text', (d) => setInstanceTextOverrideInDraft(d as KDocument, s.id, master, next), { coalesceKey });
+}
+
+/** Put the text typed so far into the document without ending the edit (used by Save). */
+export function flushTextEditing() {
+  const s = session;
+  if (!s?.el) return;
+  const html = cleanEditedHtml(s.el.innerHTML);
+  if (!html) return;
+  const key = `text:${s.id}`;
+  if (s.master) writeOverride(s, html, key);
+  else if (html !== textOf(s.id)) {
+    docApi.mutate('Edit text', (d) => void (d.nodes[s.id].props.text = html), { coalesceKey: key });
+  }
 }
 
 /** Normalize contentEditable output into the allowed inline subset. */
@@ -67,7 +108,7 @@ export function cleanEditedHtml(raw: string): string {
 export function commitTextEditing() {
   const s = session;
   if (!s) return;
-  session = null;
+  endSession();
   s.detach?.();
   if (s.el) s.html = s.el.innerHTML;
   const html = cleanEditedHtml(s.html);
@@ -77,6 +118,12 @@ export function commitTextEditing() {
   if (ui.editingTextId === s.id) uiApi.set({ editingTextId: null });
   if (!n) {
     if (s.ownsTx) docApi.cancel();
+    return;
+  }
+  if (s.master) {
+    writeOverride(s, html);
+    // the editor owned this DOM: show what the document now says
+    if (s.el?.isConnected) s.el.innerHTML = sanitizeRich(textOf(s.id, s.master)) || '&#8203;';
     return;
   }
   const emptyText = html === '' && n.type === 'text';
@@ -98,7 +145,9 @@ export function commitTextEditing() {
     uiApi.set({ selection: [] });
     return;
   }
-  if (html === (n.props.text ?? '')) {
+  // Save may already have written the text; the layer still needs naming after it
+  const unnamed = n.type === 'text' && /^Text( \d+)?$/.test(n.name) && html !== s.initial;
+  if (html === (n.props.text ?? '') && !unnamed) {
     // restore sanitized DOM if the browser left artifacts behind
     if (s.el) s.el.innerHTML = sanitizeRich(html) || '&#8203;';
     return;
@@ -129,7 +178,7 @@ function applyText(n: { name: string; type: string; props: { text?: string } }, 
 export function cancelTextEditing() {
   const s = session;
   if (!s) return;
-  session = null;
+  endSession();
   s.detach?.();
   if (s.ownsTx) docApi.cancel();
   if (uiApi.state.editingTextId === s.id) uiApi.set({ editingTextId: null });
@@ -185,8 +234,7 @@ function insertPlainText(text: string) {
 export function attachTextEditor(el: HTMLElement, id: NodeId): () => void {
   if (!session || session.id !== id) {
     // editing started externally (e.g. another module set editingTextId)
-    const n = docApi.doc.nodes[id];
-    session = { id, el: null, initial: n?.props.text ?? '', html: n?.props.text ?? '', ownsTx: false };
+    session = { id, el: null, initial: textOf(id), html: textOf(id), ownsTx: false };
     pendingSelectAll = !pendingCaret;
   }
   const s = session;
@@ -206,6 +254,11 @@ export function attachTextEditor(el: HTMLElement, id: NodeId): () => void {
     if (e.key === 'Enter') {
       e.preventDefault();
       document.execCommand('insertLineBreak');
+      return;
+    }
+    // Save works while typing and leaves the edit open
+    if (eventCombo(e) === effectiveShortcut('file.save')) {
+      flushTextEditing();
       return;
     }
     // keep the editor's keys away from global shortcuts (they also skip typing targets)

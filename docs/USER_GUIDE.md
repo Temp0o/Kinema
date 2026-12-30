@@ -95,8 +95,11 @@ positions; drag them anywhere) or **Flow** (children stack automatically, and dr
 **reorders** it). New projects start in Free.
 
 You can switch with the **Page: Free | Flow** control in the toolbar, the selection bar,
-the inspector or <kbd>Shift</kbd>+<kbd>F</kbd>. Switching converts what is already there
-without moving it, on every breakpoint, and can be undone.
+the inspector or <kbd>Shift</kbd>+<kbd>F</kbd>. Flow → Free keeps everything where it is,
+on every breakpoint. Free → Flow has to arrange things: elements that sit side by side (and
+fit) become a row, anything else becomes a column in reading order, with their typical
+spacing. Offsets from the edges, uneven gaps and overlaps are not kept, so use Undo if you
+don't like the result.
 
 ## Responsive design
 
@@ -131,8 +134,10 @@ The **Design** tab shows everything about the selection:
 ## Components and your personal library
 
 - **Components:** select elements and choose *Create component*. The original becomes the
-  **master**. Every copy is an **instance** that updates when you edit the master. Instances
-  can override text, images and styles.
+  **master**. Every copy is an **instance** that updates when you edit the master, including
+  its size unless you resized the instance. Double-click a text or image inside an instance
+  to replace it in that copy only (**Reset overrides** in the context menu undoes this);
+  double-click anywhere else on it to edit the component. Position and size are per instance.
 - **Personal library:** save components, animations, SVGs, images, color palettes and styles
   to the **Library** tab. The library is shared across **all your projects**, so reusable
   pieces are always one drag away. Organize items with folders, tags and favorites.

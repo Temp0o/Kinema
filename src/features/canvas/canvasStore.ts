@@ -39,6 +39,8 @@ export interface CanvasState {
   frameHeight: number | null;
   /** small label near the pointer (screen px), e.g. rotation angle */
   hint: { text: string; x: number; y: number } | null;
+  /** inline text edit inside a component instance: which master layer is being overridden */
+  instanceEdit: { instanceId: NodeId; masterId: NodeId } | null;
   set: (p: Partial<CanvasState>) => void;
   bump: () => void;
   clearFeedback: () => void;
@@ -57,6 +59,7 @@ export const useCanvas = create<CanvasState>()((set) => ({
   tick: 0,
   frameHeight: null,
   hint: null,
+  instanceEdit: null,
   set: (p) => set(p),
   bump: () => set((s) => ({ tick: s.tick + 1 })),
   clearFeedback: () =>

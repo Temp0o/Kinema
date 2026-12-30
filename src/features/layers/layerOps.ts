@@ -9,6 +9,8 @@ import { uiApi } from '@/core/store/uiStore';
 import { elementFor, isAbsoluteEl, paddingOrigin, worldRectOf } from '@/features/canvas/measure';
 import { flowLayoutOf } from '@/features/canvas/hitTest';
 import { placeAbsolute, stripPosition, writeStyle } from '@/features/canvas/styleWrite';
+import { offsetsInParent } from '@/features/canvas/breakpoints';
+import { keepOtherBreakpoints } from '@/features/canvas/interactions';
 import type { DropPos } from './layersStore';
 
 type NodeMap = Record<NodeId, KNode>;
@@ -145,6 +147,8 @@ export function applyLayerDrop(ids: NodeId[], parentId: NodeId, index: number) {
     const inOrder = cur.every((v, i) => i === 0 || v > cur[i - 1]);
     if (contiguous && inOrder && index >= sorted[0] && index <= sorted[sorted.length - 1] + 1) return;
   }
+  const moved = flowParent ? [] : ids.filter((id) => doc.nodes[id]?.parent !== parentId && geo.get(id)?.abs);
+  const elsewhere = moved.length ? offsetsInParent(parentId, moved) : null;
   docApi.mutate(ids.length > 1 ? `Move ${ids.length} layers` : 'Move layer', (d) => {
     let at = index;
     for (const id of ids) {
@@ -162,6 +166,7 @@ export function applyLayerDrop(ids: NodeId[], parentId: NodeId, index: number) {
       if (flowParent) stripPosition(n);
       else if (from !== parentId && origin) {
         placeAbsolute(n, bp, g.x - origin.x - g.ml, g.y - origin.y - g.mt);
+        if (elsewhere) keepOtherBreakpoints(n, id, bp, elsewhere);
         if (parentStatic) writeStyle(d.nodes[parentId], 'base', 'position', 'relative');
       }
     }

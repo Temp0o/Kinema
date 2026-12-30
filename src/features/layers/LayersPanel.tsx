@@ -42,6 +42,7 @@ import { runCommand } from '@/features/shortcuts/shortcuts';
 import { nodeMenuItems } from '@/features/canvas/nodeMenu';
 import { toggleHidden, toggleLocked } from '@/features/canvas/canvasActions';
 import { rangeBetween } from '@/features/canvas/selectionRules';
+import { releaseFocus } from '@/features/canvas/focus';
 import { useLayers } from './layersStore';
 import { LAYER_KINDS, applyLayerDrop, flattenRows, resolveLayerDrop } from './layerOps';
 import { PagesSection } from './PagesSection';
@@ -208,8 +209,9 @@ function LayerTree() {
 
   // ── drag & drop ──
   const onRowPointerDown = useCallback((e: React.PointerEvent, id: NodeId) => {
-    if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button, input')) return;
+    releaseFocus(scrollRef.current);
+    if (e.button !== 0) return;
     const ui = uiApi.state;
     const ls = useLayers.getState();
     const mod = e.ctrlKey || e.metaKey;

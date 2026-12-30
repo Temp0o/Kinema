@@ -8,7 +8,7 @@
  *    `parent: null` and is registered in `doc.components[id].rootId`.
  *  - An instance is a node `{ type: 'instance', props: { componentId } }`. Its own
  *    styles are merged on top of the master root's styles when rendering
- *    (placement: position / size / margins / flex item props), and
+ *    (placement: position / margins / flex item props, and a size only if it was resized), and
  *    `overrides[masterNodeId]` patch text / src / styles of master nodes.
  */
 import type { Breakpoint, InstanceOverride, KComponent, KDocument, KNode, NodeId, StyleMap } from '@/core/model/types';
@@ -53,9 +53,6 @@ export const PLACEMENT_PROPS: ReadonlySet<string> = new Set([
   'translate',
 ]);
 
-/** Size properties are copied to both the instance (its own size) and the master (isolation view). */
-export const SIZE_PROPS: ReadonlySet<string> = new Set(['width', 'height', 'min-width', 'max-width', 'min-height', 'max-height']);
-
 /** Split a node's per-breakpoint styles into instance placement + master visual styles. */
 export function splitPlacementStyles(styles: BpStyles): { instance: BpStyles; master: BpStyles } {
   const instance: BpStyles = {};
@@ -68,10 +65,7 @@ export function splitPlacementStyles(styles: BpStyles): { instance: BpStyles; ma
         inst[k] = v;
         // keep a containing block for absolutely positioned children in isolation
         if (k === 'position' && v !== 'static') mast.position = 'relative';
-      } else if (SIZE_PROPS.has(k)) {
-        inst[k] = v;
-        mast[k] = v;
-      } else mast[k] = v;
+      } else mast[k] = v; // includes size: instances follow the master until resized themselves
     }
     if (bp === 'base' || Object.keys(inst).length) instance[bp] = inst;
     if (bp === 'base' || Object.keys(mast).length) master[bp] = mast;

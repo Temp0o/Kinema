@@ -6,7 +6,7 @@ import type { NodeId, KDocument } from '@/core/model/types';
 import { docApi } from '@/core/store/docStore';
 import { uiApi } from '@/core/store/uiStore';
 import { currentRootId } from '@/core/store/actions';
-import { insertSubtree } from '@/core/model/tree';
+import { insertSubtree, collectComponentRefs } from '@/core/model/tree';
 import { getDragPayload, isKinemaDrag, endDrag, type DragPayload } from '@/core/dnd';
 import { applyAnimationCopy } from '@/features/animation/animActions';
 import { importAndInsertFiles } from '@/features/assets/importer';
@@ -125,7 +125,7 @@ export function canvasDrop(e: React.DragEvent) {
     const sub = payload.build();
     const root = sub.nodes[sub.rootId];
     if (!root) return;
-    if (root.type === 'instance' && root.props.componentId && wouldCreateCycle(docApi.doc, root.props.componentId, info.id)) {
+    if ([...collectComponentRefs(sub.nodes, sub.rootId)].some((cid) => wouldCreateCycle(docApi.doc, cid, info.id))) {
       docApi.cancel();
       toast.error('A component can’t contain an instance of itself');
       return;

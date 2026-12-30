@@ -27,7 +27,11 @@ import {
   Layers,
   AlignCenterVertical,
   Paintbrush,
+  PenLine,
+  RotateCcw,
+  Unlink,
 } from 'lucide-react';
+import { resetInstanceOverrides } from '@/features/components/componentActions';
 import { ALIGN_ACTIONS, DISTRIBUTE_ACTIONS, alignSelection, copyStyle, distributeSelection, hasCopiedStyle, pasteStyle } from '@/features/arrange/arrange';
 import type { MenuEntry } from '@/ui/menu';
 import { docApi } from '@/core/store/docStore';
@@ -62,7 +66,19 @@ export function nodeMenuItems(): MenuEntry[] {
   const anyVisible = nodes.some((n) => !n.hidden);
   const anyUnlocked = nodes.some((n) => !n.locked);
   const hasParent = nodes.some((n) => n.parent && n.parent !== root);
+  const only = sel.length === 1 ? doc.nodes[sel[0]] : undefined;
+  const instanceItems: MenuEntry[] =
+    only?.type === 'instance'
+      ? [
+          external('component.edit', 'Edit component', <PenLine />),
+          external('component.goToMaster', 'Go to main component', <Component />),
+          external('component.detach', 'Detach instance', <Unlink />, 'Mod+Alt+B'),
+          { label: 'Reset overrides', icon: <RotateCcw />, disabled: !only.overrides, onSelect: () => resetInstanceOverrides(only.id) },
+          { type: 'separator' },
+        ]
+      : [];
   return [
+    ...instanceItems,
     { label: 'Cut', icon: <Scissors />, shortcut: 'Mod+X', disabled: onlyRoot, onSelect: cutSelection },
     { label: 'Copy', icon: <Copy />, shortcut: 'Mod+C', onSelect: () => void copySelection() },
     { label: 'Paste', icon: <ClipboardPaste />, shortcut: 'Mod+V', onSelect: () => void pasteFromSystem() },

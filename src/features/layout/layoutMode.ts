@@ -8,14 +8,15 @@
  *  Flow → Free measures every child at every breakpoint width on the live canvas and
  *  writes per-breakpoint left/top (so responsive layouts stay intact), and gives the
  *  container enough min-height to keep its size.
- *  Free → Flow orders children by their position (reading order) and stacks them in a
- *  flex column with the typical vertical spacing.
+ *  Free → Flow builds a flex row (layers side by side) or column (reading order) with their
+ *  typical spacing; offsets from the container's edge and other arrangements are not kept.
  */
-import { flushSync } from 'react-dom';
 import type { Draft } from 'immer';
 import type { BreakpointId, KDocument, KNode, NodeId, StyleMap } from '@/core/model/types';
 import { docApi } from '@/core/store/docStore';
-import { uiApi, useUI } from '@/core/store/uiStore';
+import { uiApi } from '@/core/store/uiStore';
+import { CHILD_FLOW_PROPS, setResponsive } from '@/core/store/actions';
+import { atEachBreakpoint } from '@/features/canvas/breakpoints';
 import { isFlexOrGrid, parsePx, resolveStyles } from '@/core/style/style';
 import { elementFor, paddingOrigin, worldRectOf } from '@/features/canvas/measure';
 
@@ -25,11 +26,6 @@ const CONTAINER_LAYOUT_PROPS = [
   'flex-direction', 'flex-wrap', 'flex-flow', 'gap', 'row-gap', 'column-gap', 'justify-content', 'align-items', 'align-content',
   'place-items', 'place-content', 'grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'grid-template', 'grid-auto-flow',
   'grid-auto-rows', 'grid-auto-columns', 'grid',
-];
-const CHILD_FLOW_PROPS = [
-  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline', 'margin-block',
-  'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'justify-self', 'place-self', 'order',
-  'grid-column', 'grid-row', 'grid-area', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
 ];
 const POSITION_PROPS = ['position', 'left', 'top', 'right', 'bottom', 'inset'];
 
@@ -66,36 +62,21 @@ interface Measure {
   children: Record<NodeId, { x: number; y: number; w: number; h: number }>;
 }
 
-/**
- * Measure the container's static children relative to its padding box at every
- * breakpoint by rendering the canvas at each breakpoint width synchronously, then
- * restoring the view. Returns null when the canvas isn't showing the container.
- */
+/** Measure the container's static children relative to its padding box at every breakpoint. */
 function measureAllBreakpoints(containerId: NodeId, childIds: NodeId[]): Record<BreakpointId, Measure> | null {
-  const doc = docApi.doc;
-  const ui = uiApi.state;
-  const saved = { breakpoint: ui.breakpoint, canvasWidth: ui.canvasWidth };
-  const out: Record<BreakpointId, Measure> = {};
-  try {
-    for (const bp of doc.breakpoints) {
-      flushSync(() => useUI.setState({ breakpoint: bp.id, canvasWidth: bp.width }));
-      const el = elementFor(containerId);
-      if (!el) return null;
-      const origin = paddingOrigin(el);
-      if (!origin) return null;
-      const cs = getComputedStyle(el);
-      const m: Measure = { inner: { w: el.clientWidth, h: el.clientHeight }, paddingBottom: parseFloat(cs.paddingBottom) || 0, children: {} };
-      for (const id of childIds) {
-        const cel = elementFor(id);
-        const r = cel ? worldRectOf(cel) : null;
-        if (r) m.children[id] = { x: r.x - origin.x, y: r.y - origin.y, w: r.w, h: r.h };
-      }
-      out[bp.id] = m;
+  return atEachBreakpoint(() => {
+    const el = elementFor(containerId);
+    const origin = el ? paddingOrigin(el) : null;
+    if (!el || !origin) return null;
+    const cs = getComputedStyle(el);
+    const m: Measure = { inner: { w: el.clientWidth, h: el.clientHeight }, paddingBottom: parseFloat(cs.paddingBottom) || 0, children: {} };
+    for (const id of childIds) {
+      const cel = elementFor(id);
+      const r = cel ? worldRectOf(cel) : null;
+      if (r) m.children[id] = { x: r.x - origin.x, y: r.y - origin.y, w: r.w, h: r.h };
     }
-  } finally {
-    flushSync(() => useUI.setState(saved));
-  }
-  return out;
+    return m;
+  });
 }
 
 /** Convert a container's flow children to free (absolute) positioning, in place. */
@@ -147,6 +128,9 @@ export function convertToFree(containerId: NodeId, opts: { skipHistory?: boolean
           set(n, bp, 'top', `${Math.round(r.y)}px`);
           const full = Math.abs(r.x) <= 1 && Math.abs(r.w - measured[bp].inner.w) <= 1;
           const w = full ? '100%' : `${Math.round(r.w)}px`;
+          // an instance already at its master's width keeps following the master
+          const master = n.type === 'instance' ? d.nodes[d.components[n.props.componentId ?? '']?.rootId ?? ''] : undefined;
+          if (master && resolveStyles(d as KDocument, master as KNode, bp).width === w) continue;
           if (bp === base || w !== prevW) set(n, bp, 'width', w);
           prevW = w;
         }
@@ -157,46 +141,84 @@ export function convertToFree(containerId: NodeId, opts: { skipHistory?: boolean
   return true;
 }
 
-/** Convert a container's free (absolute) children to a flow column, in reading order. */
+interface Item {
+  id: NodeId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const median = (values: number[]) => (values.length ? Math.round([...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]) : 0);
+
+/**
+ * The flex direction, order and spacing that best reproduce a set of free layers: one row when
+ * they sit side by side and fit the width, otherwise a column in reading order.
+ */
+export function planFlow(items: Item[], width: number): { direction: 'row' | 'column'; order: NodeId[]; gap: number } {
+  const across = [...items].sort((a, b) => a.x - b.x);
+  const between = across.slice(1).map((b, i) => ({ a: across[i], b }));
+  const sideBySide = items.length > 1 && between.every(({ a, b }) => b.x >= a.x + a.w - 2 && Math.min(a.y + a.h, b.y + b.h) > Math.max(a.y, b.y));
+  if (sideBySide) {
+    const gap = Math.max(0, median(between.map(({ a, b }) => b.x - a.x - a.w)));
+    const needed = items.reduce((s, i) => s + i.w, 0) + gap * (items.length - 1);
+    if (needed <= width + 1) return { direction: 'row', order: across.map((i) => i.id), gap };
+  }
+  const down = [...items].sort((a, b) => (Math.abs(a.y - b.y) > 8 ? a.y - b.y : a.x - b.x));
+  const gaps = down.slice(1).map((b, i) => b.y - down[i].y - down[i].h).filter((g) => g > 0);
+  return { direction: 'column', order: down.map((i) => i.id), gap: Math.min(64, median(gaps)) };
+}
+
+/** Convert a container's free (absolute) children to a flow row or column. */
 export function convertToFlow(containerId: NodeId, opts: { label?: string } = {}): boolean {
   const doc = docApi.doc;
   const c = doc.nodes[containerId];
   if (!c) return false;
-  const base = doc.breakpoints[0]?.id ?? 'base';
+  const bps = doc.breakpoints.map((b) => b.id);
+  const base = bps[0] ?? 'base';
   const abs = c.children.filter((id) => {
     const n = doc.nodes[id];
     return n && isAbsolute(resolveStyles(doc, n, base));
   });
-  const pos = (id: NodeId) => {
-    const st = resolveStyles(doc, doc.nodes[id], base);
-    return { x: parsePx(st.left) ?? 0, y: parsePx(st.top) ?? 0, h: elementFor(id)?.offsetHeight ?? parsePx(st.height) ?? 0 };
-  };
-  const ordered = [...abs].sort((a, b) => {
-    const pa = pos(a);
-    const pb = pos(b);
-    return Math.abs(pa.y - pb.y) > 8 ? pa.y - pb.y : pa.x - pb.x;
+  const shown = abs.filter((id) => !doc.nodes[id].hidden);
+  const fromStyles = (bp: BreakpointId) => ({
+    width: Infinity,
+    items: shown.map((id) => {
+      const st = resolveStyles(doc, doc.nodes[id], bp);
+      return { id, x: parsePx(st.left) ?? 0, y: parsePx(st.top) ?? 0, w: parsePx(st.width) ?? 0, h: parsePx(st.height) ?? 0 };
+    }),
   });
-  // typical vertical spacing between consecutive items
-  const gaps: number[] = [];
-  for (let i = 1; i < ordered.length; i++) {
-    const a = pos(ordered[i - 1]);
-    const b = pos(ordered[i]);
-    const g = b.y - (a.y + a.h);
-    if (g > 0) gaps.push(g);
-  }
-  gaps.sort((a, b) => a - b);
-  const gap = gaps.length ? Math.min(64, Math.round(gaps[Math.floor(gaps.length / 2)])) : 0;
+  const measured = atEachBreakpoint(() => {
+    const el = elementFor(containerId);
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    return {
+      width: el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0),
+      items: shown.flatMap((id) => {
+        const cel = elementFor(id);
+        const r = cel ? worldRectOf(cel) : null;
+        return r ? [{ id, ...r }] : [];
+      }),
+    };
+  });
+  const plans = Object.fromEntries(
+    bps.map((bp) => {
+      const m = measured?.[bp] ?? fromStyles(bp);
+      return [bp, planFlow(m.items, m.width)];
+    }),
+  );
+  const hidden = abs.filter((id) => doc.nodes[id].hidden);
 
   docApi.mutate(opts.label ?? 'Switch layout to Flow', (d) => {
     const cn = d.nodes[containerId];
-    // order: free children by reading order, keep any remaining (static) children after them
+    // order: free children as planned at the base breakpoint, then hidden and remaining static ones
     const rest = cn.children.filter((id) => !abs.includes(id));
-    cn.children = [...ordered, ...rest];
+    cn.children = [...plans[base].order, ...hidden, ...rest];
     del(cn, CONTAINER_LAYOUT_PROPS);
     set(cn, 'base', 'display', 'flex');
-    set(cn, 'base', 'flex-direction', 'column');
     set(cn, 'base', 'align-items', 'flex-start');
-    if (gap) set(cn, 'base', 'gap', `${gap}px`);
+    setResponsive(cn, 'flex-direction', Object.fromEntries(bps.map((bp) => [bp, plans[bp].direction])), bps);
+    if (bps.some((bp) => plans[bp].gap)) setResponsive(cn, 'gap', Object.fromEntries(bps.map((bp) => [bp, `${plans[bp].gap}px`])), bps);
     for (const id of abs) del(d.nodes[id], POSITION_PROPS);
   });
   return true;
