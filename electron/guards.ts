@@ -37,6 +37,9 @@ export function isServableProjectPath(rel: string): boolean {
   return norm === 'thumbnail.png' || (norm.startsWith('assets/') && norm.length > 'assets/'.length);
 }
 
+/** Names Windows reserves for devices, with or without an extension. */
+const RESERVED_NAME = /^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i;
+
 export function sanitizeFileName(name: string): string {
   const cleaned = String(name ?? '')
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
@@ -44,7 +47,8 @@ export function sanitizeFileName(name: string): string {
     .trim()
     .replace(/^\.+/, '_') // no ".", ".." or hidden/dot-only names
     .replace(/[. ]+$/, '') // Windows strips trailing dots/spaces
-    .slice(0, 120);
+    .slice(0, 120)
+    .replace(RESERVED_NAME, '$1_');
   return cleaned || 'file';
 }
 

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assetRel, checkHttpUrl, isHtmlEntry, isSafeId, isServableProjectPath, sanitizeFileName, safeJoin, validateOutFiles } from './guards';
 import { hardwareInfo, startOllama } from './localAi';
+import { listProjects, loadLibrary, loadProject, writeAtomic, type Meta, type Notice } from './storage';
 import { registerUpdater } from './updater';
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
@@ -32,44 +33,6 @@ const previewDir = () => path.join(app.getPath('temp'), 'kinema-preview');
 function projectDir(id: string): string {
   if (!isSafeId(id)) throw new Error('Invalid project id');
   return path.join(projectsDir(), id);
-}
-
-// Writes to one file are serialised so a slow older write can never land after a newer one.
-const writeQueues = new Map<string, Promise<unknown>>();
-function writeAtomic(file: string, data: string | Uint8Array, keepBackup = false): Promise<void> {
-  const run = async () => {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    try {
-      const fh = await fs.open(tmp, 'w');
-      try {
-        await fh.writeFile(data);
-        await fh.sync();
-      } finally {
-        await fh.close();
-      }
-      // Keep the last good copy so a corrupted write can be recovered from.
-      if (keepBackup) await fs.copyFile(file, `${file}.bak`).catch(() => {});
-      await fs.rename(tmp, file);
-    } catch (err) {
-      await fs.rm(tmp, { force: true }).catch(() => {});
-      throw err;
-    }
-  };
-  const prev = writeQueues.get(file) ?? Promise.resolve();
-  const next = prev.then(run, run);
-  const tail = next.catch(() => {});
-  writeQueues.set(file, tail);
-  void tail.then(() => writeQueues.get(file) === tail && writeQueues.delete(file));
-  return next;
-}
-
-async function readJson<T>(file: string): Promise<T | null> {
-  try {
-    return JSON.parse(await fs.readFile(file, 'utf8')) as T;
-  } catch {
-    return null;
-  }
 }
 
 const MIME: Record<string, string> = {
@@ -142,6 +105,52 @@ async function deliverOpenFiles() {
 let rendererReady = false;
 let closeConfirmed = false;
 
+// ─── Messages about files that could not be read ──────────────────────────────
+const pendingNotices: Notice[] = [];
+const sentNotices = new Set<string>();
+function deliverNotices() {
+  if (!win || win.isDestroyed() || !rendererReady) return;
+  for (const n of pendingNotices.splice(0)) win.webContents.send('app:notice', n);
+}
+function notify(notice: Notice) {
+  if (sentNotices.has(notice.detail)) return;
+  sentNotices.add(notice.detail);
+  console.warn(`[kinema] ${notice.title}: ${notice.detail}`);
+  pendingNotices.push(notice);
+  deliverNotices();
+}
+
+// ─── Closing ────────────────────────────────────────────────────────────────
+/** Ask the editor to save. false = it could not, null = it did not answer in time. */
+function askToSave(target: BrowserWindow): Promise<boolean | null> {
+  return new Promise((resolve) => {
+    const done = (saved: boolean | null) => {
+      clearTimeout(timer);
+      ipcMain.removeListener('app:ready-to-close', onReply);
+      resolve(saved);
+    };
+    const onReply = (e: Electron.IpcMainEvent, saved: unknown) => {
+      if (e.sender === target.webContents) done(saved !== false);
+    };
+    const timer = setTimeout(() => done(null), 8000);
+    ipcMain.on('app:ready-to-close', onReply);
+    target.webContents.send('app:before-close');
+  });
+}
+
+/** Unsaved work is only thrown away when the person says so, and the window never traps them. */
+async function confirmDiscard(target: BrowserWindow, timedOut: boolean): Promise<boolean> {
+  const { response } = await dialog.showMessageBox(target, {
+    type: 'warning',
+    message: timedOut ? 'Kinema has not finished saving' : 'Your latest changes could not be saved',
+    detail: `If you close now, they will be lost. Keep Kinema open to try again, and check that the disk is not full and that Kinema may write to:\n${dataRoot()}`,
+    buttons: ['Keep Kinema open', 'Close without saving'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return response === 1;
+}
+
 function reloadWindow() {
   rendererReady = false; // files opened meanwhile wait for the new page
   win?.webContents.reload();
@@ -199,19 +208,21 @@ function createWindow() {
     win?.show();
   });
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize'] as const) win.on(ev as 'resize', scheduleWinState);
-  // Let the renderer finish saving before the window closes (never block > 4 s).
+  // Let the renderer finish saving before the window closes.
+  let closing = false;
   win.on('close', (e) => {
     saveWinState();
     if (closeConfirmed || !rendererReady || !win || win.webContents.isCrashed()) return;
     e.preventDefault();
-    const done = () => {
-      clearTimeout(timer);
+    if (closing) return;
+    closing = true;
+    const target = win;
+    void (async () => {
+      const saved = await askToSave(target);
+      if (!saved && !(await confirmDiscard(target, saved === null))) return;
       closeConfirmed = true;
-      win?.close();
-    };
-    const timer = setTimeout(done, 4000);
-    ipcMain.once('app:ready-to-close', done);
-    win.webContents.send('app:before-close');
+      target.close();
+    })().finally(() => (closing = false));
   });
   // No camera/mic/geolocation/notification prompts, ever (the clipboard is all the editor needs); no <webview>.
   const OK_PERMS = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
@@ -246,15 +257,6 @@ function createWindow() {
 
 // ─── IPC: projects ──────────────────────────────────────────────────────────
 
-interface Meta {
-  id: string;
-  name: string;
-  createdAt: number;
-  updatedAt: number;
-  thumbnail?: string;
-  pageCount?: number;
-}
-
 /** IPC is only honoured from the editor window's top-level frame (never from embedded preview frames). */
 function fromEditor(e: { sender: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null }): boolean {
   return !!win && e.sender === win.webContents && (!e.senderFrame || e.senderFrame === win.webContents.mainFrame);
@@ -263,6 +265,7 @@ function fromEditor(e: { sender: Electron.WebContents; senderFrame?: Electron.We
 function registerIpc() {
   ipcMain.on('app:renderer-ready', () => {
     rendererReady = true;
+    deliverNotices();
     void deliverOpenFiles();
   });
   const handle = (ch: string, fn: (e: Electron.IpcMainInvokeEvent, ...a: any[]) => unknown) =>
@@ -280,28 +283,14 @@ function registerIpc() {
 
   ipc.handle('projects:list', async () => {
     await fs.mkdir(projectsDir(), { recursive: true });
-    const entries = await fs.readdir(projectsDir(), { withFileTypes: true });
-    const metas: Meta[] = [];
-    for (const e of entries) {
-      if (!e.isDirectory() || !isSafeId(e.name)) continue;
-      const meta = await readJson<Meta>(path.join(projectsDir(), e.name, 'meta.json'));
-      if (!meta) continue;
-      const thumb = path.join(projectsDir(), e.name, 'thumbnail.png');
-      if (existsSync(thumb)) meta.thumbnail = `kasset://${e.name}/thumbnail.png?v=${meta.updatedAt}`;
-      metas.push(meta);
+    const metas = await listProjects(projectsDir(), notify);
+    for (const meta of metas) {
+      if (existsSync(path.join(projectsDir(), meta.id, 'thumbnail.png'))) meta.thumbnail = `kasset://${meta.id}/thumbnail.png?v=${meta.updatedAt}`;
     }
-    return metas.sort((a, b) => b.updatedAt - a.updatedAt);
+    return metas;
   });
 
-  ipc.handle('projects:load', async (_e, id: string) => {
-    const main = path.join(projectDir(id), 'project.json');
-    // A save sent just before a window reload must land before the new page reads the project.
-    await writeQueues.get(main);
-    // Fall back to the previous good copy if the latest write was corrupted.
-    const file = (await readJson(main)) ?? (await readJson(`${main}.bak`));
-    if (!file) throw new Error('Project not found or unreadable');
-    return file;
-  });
+  ipc.handle('projects:load', (_e, id: string) => loadProject(projectDir(id), notify));
 
   ipc.handle('projects:save', async (_e, file: { id: string; name: string; createdAt: number; updatedAt: number; document: { pages: unknown[] } }) => {
     if (!file || typeof file !== 'object' || !file.document || !Array.isArray(file.document.pages)) throw new Error('Invalid project file');
@@ -349,11 +338,7 @@ function registerIpc() {
   });
 
   // ─── library ──────────────────────────────────────────────────────────────
-  ipc.handle('library:load', async () => {
-    const file = path.join(libraryDir(), 'library.json');
-    const lib = (await readJson(file)) ?? (await readJson(`${file}.bak`));
-    return lib ?? { format: 'kinema-library', formatVersion: 1, items: [], folders: [] };
-  });
+  ipc.handle('library:load', () => loadLibrary(path.join(libraryDir(), 'library.json'), notify));
   ipc.handle('library:save', async (_e, data: unknown) => {
     await writeAtomic(path.join(libraryDir(), 'library.json'), JSON.stringify(data), true);
   });
@@ -529,10 +514,24 @@ if (!app.requestSingleInstanceLock()) {
     }
 
     registerIpc();
-    await fs.mkdir(projectsDir(), { recursive: true });
-    await fs.mkdir(libraryDir(), { recursive: true });
+    // The window must open even when the data folder can't be used: it is where that gets explained.
+    let storageProblem = '';
+    try {
+      await fs.mkdir(projectsDir(), { recursive: true });
+      await fs.mkdir(libraryDir(), { recursive: true });
+    } catch (err) {
+      storageProblem = (err as Error).message;
+    }
     fs.rm(previewDir(), { recursive: true, force: true }).catch(() => {});
     createWindow();
+    if (storageProblem && win) {
+      void dialog.showMessageBox(win, {
+        type: 'error',
+        message: 'Kinema can’t use its data folder',
+        detail: `Projects can’t be saved or opened until this is fixed:\n${dataRoot()}\n\nMake sure the drive or synced folder is available and that nothing with that name is a file. On Windows, “Controlled folder access” (Windows Security, Ransomware protection) may be blocking Kinema: allow it there. Then restart Kinema.\n\n${storageProblem}`,
+        buttons: ['OK'],
+      });
+    }
 
     if (isDev || process.env.KINEMA_DEVTOOLS) {
       win?.webContents.on('before-input-event', (_e, input) => {

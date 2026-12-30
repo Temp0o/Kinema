@@ -67,8 +67,10 @@ export function ensureLibraryLoaded(): Promise<void> {
       })
       .catch((err) => {
         console.error(err);
-        toast.error('Could not load your library', { description: String(err) });
-        useLibrary.setState({ loaded: true, loading: false });
+        toast.error('Could not load your library', { description: (err as Error).message });
+        // Stays unloaded, so nothing can be saved over the file that wasn't read; the next use tries again.
+        useLibrary.setState({ loading: false });
+        loadPromise = null;
       });
   }
   return loadPromise;
@@ -79,18 +81,29 @@ export function ensureLibraryLoaded(): Promise<void> {
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let dirty = false;
 
-export async function flushLibrary(): Promise<void> {
+let writing: Promise<boolean> = Promise.resolve(true);
+
+/** Save pending changes. Resolves to false when they could not be written. */
+export function flushLibrary(): Promise<boolean> {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
-  if (!dirty || !lib().loaded) return;
+  // after any save already under way, so the answer covers that one too
+  writing = writing.then(writeIfDirty);
+  return writing;
+}
+
+async function writeIfDirty(): Promise<boolean> {
+  if (!dirty || !lib().loaded) return true;
   dirty = false;
   const data: LibraryData = { format: 'kinema-library', formatVersion: 1, items: lib().items, folders: lib().folders };
   try {
     await platform.library.save(data);
+    return true;
   } catch (err) {
     dirty = true;
     console.error(err);
     toast.error('Could not save your library', { description: String(err) });
+    return false;
   }
 }
 
@@ -107,11 +120,14 @@ function update(patch: Partial<Pick<LibraryState, 'items' | 'folders'>>) {
 
 // ─── Mutations ──────────────────────────────────────────────────────────────
 
-export async function addItem(item: LibraryItem): Promise<void> {
+/** false when the library could not be read (nothing is added: it must not be saved over). */
+export async function addItem(item: LibraryItem): Promise<boolean> {
   await ensureLibraryLoaded();
+  if (!lib().loaded) return false;
   const folders = item.folder && !lib().folders.includes(item.folder) ? [...lib().folders, item.folder] : lib().folders;
   update({ items: [item, ...lib().items], folders });
   useLibrary.setState({ highlightId: item.id });
+  return true;
 }
 
 export function updateItem(id: string, patch: Partial<LibraryItem>) {

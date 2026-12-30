@@ -54,6 +54,11 @@ function compilePage(pageId: string | null): { html: string; file: string } {
   return { html: (r.files[0]?.data as string) ?? '', file: r.pages[0]?.file ?? 'index.html' };
 }
 
+/** Editor shortcuts (Delete, arrows…) must not act on the hidden canvas, but leaving Preview must work. */
+function keepFromEditor(e: React.KeyboardEvent) {
+  if (e.key !== 'Escape' && !(e.altKey && /^Digit[1-3]$/.test(e.code))) e.stopPropagation();
+}
+
 function Preview() {
   const pages = useDoc((s) => s.doc.pages);
   const [pageId, setPageId] = useState<string | null>(() => activePageId());
@@ -216,7 +221,7 @@ function Preview() {
 
   const frameStyle = { width: w, height: h, transform: `scale(${scale})` };
   return (
-    <div className="k-preview k-preview--inline" role="region" aria-label="Preview" onKeyDown={(e) => e.stopPropagation()}>
+    <div className="k-preview k-preview--inline" role="region" aria-label="Preview" onKeyDown={keepFromEditor}>
           <div className="k-preview__bar">
             <div className="k-preview__group k-no-drag">
               <Select

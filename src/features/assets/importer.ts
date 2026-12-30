@@ -83,7 +83,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   });
 }
 
-async function imageSize(data: Uint8Array, mime: string): Promise<{ width: number; height: number } | null> {
+/** 'broken' only when the decoder says so: null just means the size is unknown. */
+async function imageSize(data: Uint8Array, mime: string): Promise<{ width: number; height: number } | 'broken' | null> {
   if (typeof Blob === 'undefined') return null;
   const blob = new Blob([data as BlobPart], { type: mime });
   if (typeof createImageBitmap === 'function') {
@@ -101,10 +102,10 @@ async function imageSize(data: Uint8Array, mime: string): Promise<{ width: numbe
   if (typeof Image === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
   const url = URL.createObjectURL(blob);
   return withTimeout(
-    new Promise<{ width: number; height: number } | null>((resolve) => {
+    new Promise<{ width: number; height: number } | 'broken' | null>((resolve) => {
       const img = new Image();
       img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-      img.onerror = () => resolve(null);
+      img.onerror = () => resolve('broken');
       img.src = url;
     }).finally(() => URL.revokeObjectURL(url)),
     5000,
@@ -147,6 +148,7 @@ export interface PreparedFile {
 
 /** Validate, sanitize and probe a picked file. Returns an error message when rejected. */
 export async function prepareFile(file: PickedFile): Promise<PreparedFile | string> {
+  if (!file.data.byteLength) return `${file.name} is empty`;
   if (file.data.byteLength > MAX_ASSET_BYTES) return `${file.name} is too large (${formatBytes(file.data.byteLength)}, max 100 MB)`;
   const kind = detectAssetKind(file.name, file.mime);
   if (kind === 'other') return `${file.name}: unsupported file type`;
@@ -163,6 +165,7 @@ export async function prepareFile(file: PickedFile): Promise<PreparedFile | stri
     out.height = Math.round(d.height);
   } else if (kind === 'image') {
     const d = await imageSize(file.data, mime);
+    if (d === 'broken') return `${file.name}: couldn’t read this image. The file may be damaged.`;
     if (d) Object.assign(out, d);
   } else if (kind === 'video') {
     const d = await videoSize(file.data, mime);
@@ -172,6 +175,9 @@ export async function prepareFile(file: PickedFile): Promise<PreparedFile | stri
     out.fontFamily = f.family;
     out.fontWeight = f.weight;
     out.fontStyle = f.style;
+    // the browser's own parser is the judge of whether the file is a font
+    if (typeof FontFace !== 'undefined' && !(await new FontFace('probe', file.data.slice() as BufferSource).load().then(() => true, () => false)))
+      return `${file.name}: couldn’t read this font. The file may be damaged.`;
   }
   out.hash = await hashBytes(out.data);
   return out;

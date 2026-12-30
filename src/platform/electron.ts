@@ -20,7 +20,11 @@ declare global {
 let reqSeq = 0;
 
 export function createElectronPlatform(native: NativeBridge): PlatformAPI {
-  const inv = <T>(ch: string, ...args: unknown[]) => native.invoke(ch, ...args) as Promise<T>;
+  // Errors reach the person, so they lose Electron's "Error invoking remote method" wrapping.
+  const inv = <T>(ch: string, ...args: unknown[]) =>
+    (native.invoke(ch, ...args) as Promise<T>).catch((err: unknown) => {
+      throw new Error(String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
+    });
   return {
     kind: 'electron',
     projects: {
@@ -78,9 +82,10 @@ export function createElectronPlatform(native: NativeBridge): PlatformAPI {
       onBeforeClose: (cb) =>
         native.on('app:before-close', () => {
           void cb()
-            .catch(() => {})
-            .finally(() => native.send('app:ready-to-close'));
+            .catch(() => false)
+            .then((saved) => native.send('app:ready-to-close', saved));
         }),
+      onNotice: (cb) => native.on('app:notice', (n) => cb(n as { title: string; detail: string })),
       onOpenFile: (cb) => native.on('app:open-file', (f) => cb(f as { name: string; data: Uint8Array })),
     },
     updates: {

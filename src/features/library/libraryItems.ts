@@ -13,7 +13,7 @@
 import { toast } from 'sonner';
 import { docApi } from '@/core/store/docStore';
 import { uiApi } from '@/core/store/uiStore';
-import { activeBreakpoint, addNode, insertionTarget } from '@/core/store/actions';
+import { activeBreakpoint, insertionTarget } from '@/core/store/actions';
 import { createNode, uid } from '@/core/model/factory';
 import { cloneSubtree, collectAssetRefs, collectComponentRefs, deepClone, extractSubtree } from '@/core/model/tree';
 import type {
@@ -30,8 +30,9 @@ import type {
 import { ensureAssetUrl } from '@/core/assets/assetStore';
 import { platform } from '@/platform';
 import { bytesToDataUrl, dataUrlToBytes } from '@/features/projects/kinemaFile';
-import { PLACEMENT_PROPS, materializeInstance, stripPlacement } from '@/features/components/componentModel';
-import { buildInstanceSubtree, insertInstance } from '@/features/components/componentActions';
+import { PLACEMENT_PROPS, materializeInstance, stripPlacement, wouldCreateCycle } from '@/features/components/componentModel';
+import { insertSubtrees } from '@/features/insert/placement';
+import { buildInstanceSubtree } from '@/features/components/componentActions';
 
 type NodeMap = Record<NodeId, KNode>;
 export type EmbeddedAsset = Omit<KAsset, 'path'> & { dataUrl: string };
@@ -387,6 +388,17 @@ export function applyPaletteToTokens(colors: { name: string; value: string }[]):
   });
 }
 
+/** Add an instance of a project component where new content goes (positioned freely on a free page). */
+export function insertProjectComponent(componentId: string, label: string, size?: { w: number; h: number }): boolean {
+  const target = insertionTarget();
+  if (!target) return false;
+  if (wouldCreateCycle(docApi.doc, componentId, target.parentId)) {
+    toast.error('A component can’t contain an instance of itself');
+    return false;
+  }
+  return insertSubtrees([{ sub: buildInstanceSubtree(componentId), size }], { label }).length > 0;
+}
+
 /** Insert / apply an item with a sensible default target. Returns true on success. */
 export function useLibraryItem(item: LibraryItem): boolean {
   const sel = uiApi.state.selection;
@@ -395,21 +407,18 @@ export function useLibraryItem(item: LibraryItem): boolean {
       docApi.begin(`Insert “${item.name}”`);
       try {
         const cid = ensureProjectComponent(item);
-        return !!cid && !!insertInstance(cid, undefined, `Insert “${item.name}”`);
+        return !!cid && insertProjectComponent(cid, `Insert “${item.name}”`, itemSizeHint(item));
       } finally {
         docApi.commit();
       }
     }
     case 'svg':
     case 'image': {
-      const target = insertionTarget();
-      if (!target) return false;
       docApi.begin(`Insert “${item.name}”`);
       try {
         const sub = buildItemNodes(item);
         if (!sub) return false;
-        addNode(sub.nodes[sub.rootId], target.parentId, target.index, { label: `Insert “${item.name}”` });
-        return true;
+        return insertSubtrees([{ sub, size: itemSizeHint(item) }], { label: `Insert “${item.name}”` }).length > 0;
       } finally {
         docApi.commit();
       }

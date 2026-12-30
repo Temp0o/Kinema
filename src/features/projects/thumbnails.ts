@@ -82,7 +82,8 @@ export async function captureElement(el: HTMLElement, opts: CaptureOptions): Pro
       ? { position: 'relative', left: '0px', top: '0px', right: 'auto', bottom: 'auto', margin: '0px', rotate: 'none', transform: 'none' }
       : { transform: 'none' };
     const { toPng } = await import('html-to-image');
-    return await toPng(el, {
+    const crop = opts.aspect ? cropFilter(el, Math.round(w / opts.aspect)) : undefined;
+    const snapshot = (filter: typeof crop) => toPng(el, {
       width: w,
       height: opts.aspect ? Math.round(w / opts.aspect) : h,
       canvasWidth: Math.max(1, Math.round(w * scale)),
@@ -92,9 +93,11 @@ export async function captureElement(el: HTMLElement, opts: CaptureOptions): Pro
       fontEmbedCSS: fontCss,
       cacheBust: false,
       skipAutoScale: true,
-      filter: opts.aspect ? cropFilter(el, Math.round(w / opts.aspect)) : undefined,
+      filter,
       style,
     });
+    // A video from a server without CORS taints the snapshot: better one without it than none.
+    return await snapshot(crop).catch(() => snapshot((n) => !(n instanceof HTMLVideoElement) && (crop?.(n as HTMLElement) ?? true)));
   } catch (err) {
     console.warn('[kinema] snapshot failed', err);
     return null;

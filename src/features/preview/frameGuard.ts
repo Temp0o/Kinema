@@ -87,7 +87,8 @@ export function guardDocument(doc: Document, on: { follow: (href: string) => voi
   win.addEventListener('click', onLink, true);
   win.addEventListener('auxclick', onLink, true);
   win.addEventListener('submit', (e) => e.preventDefault(), true);
-  win.addEventListener('keydown', (e) => e.key === 'Escape' && on.escape());
+  // Escape, or Alt+3 (the shortcut that opened Preview) with the focus inside the page
+  win.addEventListener('keydown', (e) => (e.key === 'Escape' || (e.altKey && e.code === 'Digit3')) && on.escape());
 
   // Everything else that can navigate (`location = …`, form.submit(), …).
   const nav = (win as unknown as { navigation?: EventTarget }).navigation;

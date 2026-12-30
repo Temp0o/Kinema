@@ -268,7 +268,8 @@ export function tokenCssVars(doc: Pick<KDocument, 'tokens'>): StyleMap {
 }
 
 export function fontStack(family: string): string {
-  const quoted = /\s/.test(family) && !/^['"]/.test(family) ? `'${family}'` : family;
+  const q = family.includes("'") ? '"' : "'"; // "My Font's" must not end its own string
+  const quoted = /[\s'"]/.test(family) && !/^['"]/.test(family) ? `${q}${family}${q}` : family;
   return `${quoted}, system-ui, -apple-system, 'Segoe UI', sans-serif`;
 }
 

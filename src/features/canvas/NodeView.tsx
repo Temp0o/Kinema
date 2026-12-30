@@ -121,7 +121,8 @@ function NodeElement({
   if (tagName === 'p' && node.children.length) tagName = 'div'; // same rule as the exporter (the parser would split <p><div>)
   const Tag = tagName as keyof React.JSX.IntrinsicElements;
   const text = ov?.text ?? node.props.text ?? '';
-  const src = safeUrl(resolveAssetRefs(ov?.src ?? node.props.src ?? '', urls));
+  const url = safeUrl(resolveAssetRefs(ov?.src ?? node.props.src ?? '', urls));
+  const src = url.startsWith('asset:') ? '' : url; // deleted or not loaded: the placeholder, not a blocked request
   const children = node.children.map((c) => <NodeView key={c} id={c} />);
   const common = { ...dataAttrs, style: reactStyle } as Record<string, unknown>;
 
@@ -144,7 +145,8 @@ function NodeElement({
           </div>
         );
       }
-      return <video {...common} src={src} muted playsInline preload="metadata" loop={node.props.loop} controls={false} />;
+      // crossOrigin keeps project videos readable for thumbnails (kasset: sends CORS headers)
+      return <video {...common} crossOrigin={src.startsWith('kasset:') ? 'anonymous' : undefined} src={src} muted playsInline preload="metadata" loop={node.props.loop} controls={false} />;
     }
     case 'svg':
       return <div {...common} className="kc-svg" dangerouslySetInnerHTML={{ __html: sanitizeSvg(node.props.svg ?? '') }} />;

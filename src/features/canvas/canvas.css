@@ -41,6 +41,7 @@
   color: var(--k-text, #0f1020);
   line-height: 1.5;
   /* neutralise editor chrome inheritance so the canvas matches exported pages */
+  color-scheme: light; /* form controls as the exported page draws them, not in the editor's theme */
   font-size: 16px;
   font-weight: 400;
   font-feature-settings: normal;

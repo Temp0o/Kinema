@@ -27,7 +27,8 @@ import { useUI } from '@/core/store/uiStore';
 import { useAssetUrls, loadAssetUrls } from '@/core/assets/assetStore';
 import { endDrag, startDrag } from '@/core/dnd';
 import { insertionTarget } from '@/core/store/actions';
-import { Button, Dialog, EmptyState, IconButton, Segmented, TextInput } from '@/ui/primitives';
+import { Button, Dialog, EmptyState, IconButton, Segmented, TextInput, formatShortcut } from '@/ui/primitives';
+import { fontStack } from '@/core/style/style';
 import { ContextMenuArea, type MenuEntry } from '@/ui/menu';
 import { computeAssetUsage, formatBytes } from './assetKinds';
 import { assetNodeSize, insertAssets, nodeForAsset, pickedFromFiles, warmSvgCache, importFiles } from './importer';
@@ -44,6 +45,8 @@ import {
 } from './assetActions';
 import type { RegistryEntry } from './fileRegistry';
 import './assets.css';
+
+const UNDO_KEYS = formatShortcut('Mod+Z').join('+');
 
 type ViewMode = 'grid' | 'list';
 type KindFilter = 'all' | AssetKind;
@@ -72,7 +75,7 @@ function Thumb({ asset, url }: { asset: KAsset; url?: string }) {
       return (
         <span
           className="k-asset__font"
-          style={{ fontFamily: asset.fontFamily ? `'${asset.fontFamily}', var(--font-ui)` : undefined, fontWeight: asset.fontWeight?.includes(' ') ? 400 : asset.fontWeight, fontStyle: asset.fontStyle }}
+          style={{ fontFamily: asset.fontFamily ? fontStack(asset.fontFamily) : undefined, fontWeight: asset.fontWeight?.includes(' ') ? 400 : asset.fontWeight, fontStyle: asset.fontStyle }}
         >
           Aa
         </span>
@@ -280,8 +283,8 @@ function DeleteDialog({ asset, uses, onClose }: { asset: KAsset | null; uses: nu
       title={`Delete “${asset?.name ?? ''}”?`}
       description={
         uses > 0
-          ? `This asset is used by ${uses} layer${uses > 1 ? 's' : ''}. They will show a missing image until you restore it. You can undo this with ⌘Z.`
-          : 'It will be removed from the project. You can undo this with ⌘Z.'
+          ? `This asset is used by ${uses} layer${uses > 1 ? 's' : ''}. They will show a missing image until you restore it. You can undo this with ${UNDO_KEYS}.`
+          : `It will be removed from the project. You can undo this with ${UNDO_KEYS}.`
       }
       width={420}
       footer={

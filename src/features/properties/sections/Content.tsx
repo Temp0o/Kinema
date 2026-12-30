@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Code, Component, ExternalLink, Plus, RefreshCw, Tra
 import type { KAsset, KNode } from '@/core/model/types';
 import { useDoc } from '@/core/store/docStore';
 import { useUI } from '@/core/store/uiStore';
+import { normalizeLinkInput } from '@/core/export/links';
 import { setProps } from '@/core/store/actions';
 import { assetRef, ensureAssetUrl, useAssetUrls } from '@/core/assets/assetStore';
 import { platform } from '@/platform';
@@ -109,7 +110,7 @@ function ButtonLinkContent({ nodes }: { nodes: KNode[] }) {
       {isLink ? (
         <>
           <Row label="Link">
-            <TextInput value={href.mixed ? '' : href.value} placeholder={href.mixed ? 'Mixed' : 'https://… or #section'} onCommit={(v) => setProps(ids, { href: v.trim() || undefined }, { label: 'Edit link' })} icon={<ExternalLink />} />
+            <TextInput value={href.mixed ? '' : href.value} placeholder={href.mixed ? 'Mixed' : 'https://… or #section'} onCommit={(v) => setProps(ids, { href: normalizeLinkInput(v) || undefined }, { label: 'Edit link' })} icon={<ExternalLink />} />
           </Row>
           <Row label="New tab">
             <Switch checked={!target.mixed && target.value === '_blank'} onChange={(v) => setProps(ids, { target: v ? '_blank' : undefined }, { label: 'Open in new tab' })} ariaLabel="Open in new tab" />

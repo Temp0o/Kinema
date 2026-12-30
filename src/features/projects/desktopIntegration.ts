@@ -10,7 +10,7 @@ import { flushLibrary } from '@/features/library/libraryStore';
 import { sessionRestored } from './sessionRestore';
 import { closeProject, currentProject, importKinemaBytes, openProject, saveCurrent } from './projectService';
 
-/** Write everything unsaved to disk. Resolves to false when the open project could not be saved. */
+/** Write everything unsaved to disk. Resolves to false when the open project or the library could not be saved. */
 export async function saveAllWork(): Promise<boolean> {
   // commit an in-progress inline text edit (it commits on blur)
   (document.activeElement as HTMLElement | null)?.blur?.();
@@ -18,8 +18,8 @@ export async function saveAllWork(): Promise<boolean> {
   if (doc.tx) doc.commitTransaction();
   const st = useDoc.getState();
   const dirty = !!currentProject() && st.revision !== st.savedRevision;
-  const [saved] = await Promise.all([dirty ? saveCurrent({ silent: true }) : true, flushLibrary().catch(() => {})]);
-  return saved;
+  const [project, library] = await Promise.all([dirty ? saveCurrent({ silent: true }) : true, flushLibrary().catch(() => false)]);
+  return project && library;
 }
 
 /** Reload the window after saving; the open project comes back (see sessionRestore). */
@@ -44,11 +44,13 @@ async function openKinemaFile(file: { name: string; data: Uint8Array }) {
 export function installDesktopIntegration() {
   const w = platform.window;
   if (!w) return;
-  const offClose = w.onBeforeClose(async () => void (await saveAllWork()));
+  const offClose = w.onBeforeClose(saveAllWork);
+  const offNotice = w.onNotice((n) => toast.warning(n.title, { description: n.detail, duration: Infinity, closeButton: true }));
   const offOpen = w.onOpenFile((f) => void openKinemaFile(f));
   w.rendererReady();
   return () => {
     offClose();
+    offNotice();
     offOpen();
   };
 }
