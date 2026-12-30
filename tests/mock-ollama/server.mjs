@@ -10,6 +10,7 @@ const PORT = Number(process.argv[2] ?? process.env.MOCK_OLLAMA_PORT ?? 11434);
 const DELAY = Number(process.env.MOCK_DELAY_MS ?? 14);
 
 const LOADED = new Set();
+let pullDrops = Number(process.env.MOCK_PULL_DROPS ?? 0); // cut this many downloads halfway
 const MODELS = [
   { name: 'qwen2.5-coder:7b', size: 4_683_087_332, family: 'qwen2', params: '7.6B', quant: 'Q4_K_M', caps: ['completion', 'tools', 'insert'], ctx: 32768 },
   { name: 'llama3.1:8b', size: 4_920_753_328, family: 'llama', params: '8.0B', quant: 'Q4_K_M', caps: ['completion', 'tools'], ctx: 131072 },
@@ -103,6 +104,7 @@ const SVG_LOGOS = [
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><circle cx="128" cy="128" r="104" fill="#0f172a"/><path d="M128 52l24 56 56 24-56 24-24 56-24-56-56-24 56-24z" fill="#fbbf24"/><circle cx="128" cy="128" r="14" fill="#0f172a"/></svg>`,
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><radialGradient id="r"><stop offset="0" stop-color="#f472b6"/><stop offset="1" stop-color="#7c3aed"/></radialGradient></defs><path d="M128 28c60 0 100 44 100 100s-40 100-100 100S28 188 28 128 68 28 128 28z" fill="url(#r)"/><path d="M84 132c16-36 72-36 88 0-16 28-72 28-88 0z" fill="#fff" opacity=".9"/><circle cx="128" cy="130" r="16" fill="#4c1d95"/></svg>`,
 ];
+if (process.env.MOCK_EMPTY) MODELS.length = 0;
 
 function editReply(user) {
   // echo the incoming HTML, tweaking the visuals so a diff is visible
@@ -255,6 +257,22 @@ const server = http.createServer(async (req, res) => {
       LOADED.add(m.name);
     }
     return json(res, 200, { model: m.name, response: '', done: true, done_reason: b.keep_alive === 0 ? 'unload' : 'load' });
+  }
+  // model download: four steps of progress, then the model is installed
+  if (url.pathname === '/api/pull' && req.method === 'POST') {
+    const b = await readBody(req);
+    res.setHeader('Content-Type', 'application/x-ndjson');
+    const line = (o) => res.write(JSON.stringify(o) + '\n');
+    line({ status: 'pulling manifest' });
+    for (let i = 0; i <= 4; i++) {
+      line({ status: 'pulling abc123', digest: 'sha256:abc123', total: 4e9, completed: i * 1e9 });
+      await new Promise((r) => setTimeout(r, 350));
+      if (i === 2 && pullDrops > 0) return pullDrops--, res.destroy();
+    }
+    line({ status: 'verifying sha256 digest' });
+    if (!MODELS.some((m) => m.name === b.model)) MODELS.push({ name: b.model, size: 4e9, digest: 'pulled', family: 'qwen3', params: '9B', quant: 'Q4_K_M', ctx: 32768, caps: ['completion', 'vision'] });
+    line({ status: 'success' });
+    return res.end();
   }
   if (url.pathname === '/api/chat' && req.method === 'POST') {
     const b = await readBody(req);

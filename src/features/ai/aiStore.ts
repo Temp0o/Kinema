@@ -18,6 +18,7 @@ import {
   listModels,
   loadedModels,
   preloadModel,
+  pullModel,
   setOllamaBaseUrl,
   showModel,
   version as ollamaVersion,
@@ -128,6 +129,15 @@ function save(key: string, value: unknown) {
   }
 }
 
+export interface ModelPull {
+  model: string;
+  received: number;
+  total: number;
+  /** everything is downloaded; Ollama is checking the file */
+  finishing: boolean;
+  error?: string;
+}
+
 interface AIState {
   baseUrl: string;
   status: ConnectionStatus;
@@ -145,6 +155,10 @@ interface AIState {
   hardware: Hardware | null;
   /** Ollama is being started by Kinema */
   starting: boolean;
+  /** Kinema looked for Ollama on this computer and did not find it */
+  notInstalled: boolean;
+  /** model download in progress, or the one that failed (`error` set) */
+  pull: ModelPull | null;
 
   settings: AISettings;
   prefs: ModelPrefs;
@@ -168,6 +182,9 @@ interface AIState {
   setAutoModel: (task: AITask) => void;
   /** Connect; start Ollama if it is installed but not running (and allowed), then load the best model. */
   connect: (opts?: { force?: boolean }) => Promise<void>;
+  /** Download a model through Ollama (continues an interrupted download). */
+  pullModel: (name: string) => Promise<void>;
+  cancelPull: () => void;
   /** Refresh which models are loaded in memory. */
   refreshLoaded: () => Promise<void>;
   /** Pre-load a model (or the model for a task) so the next generation starts instantly. */
@@ -185,6 +202,7 @@ interface AIState {
 let controller: AbortController | null = null;
 let refreshing: Promise<void> | null = null;
 let connecting: Promise<void> | null = null;
+let pulling: AbortController | null = null;
 
 /** Only the standard local address is ours to start; a custom one is managed elsewhere. */
 export function isDefaultServer(baseUrl: string): boolean {
@@ -209,6 +227,8 @@ export const useAI = create<AIState>()((set, get) => ({
   warming: null,
   hardware: null,
   starting: false,
+  notInstalled: false,
+  pull: null,
   lastChecked: 0,
 
   settings: load('settings', DEFAULT_SETTINGS),
@@ -300,6 +320,7 @@ export const useAI = create<AIState>()((set, get) => ({
         if (get().status === 'offline' && allowed && platform.localAi && isDefaultServer(get().baseUrl)) {
           set({ starting: true });
           const res = await platform.localAi.start().catch(() => 'failed');
+          set({ notInstalled: res === 'not-installed' });
           if (res !== 'started' && opts.force) toast.error(res === 'not-installed' ? 'Ollama isn’t installed on this computer' : 'Ollama couldn’t be started', { description: 'Get it from ollama.com/download, or open the Ollama app yourself.' });
           if (res === 'started') {
             const until = Date.now() + 45_000;
@@ -317,6 +338,41 @@ export const useAI = create<AIState>()((set, get) => ({
       if (get().settings.autoStart !== false || opts.force) void get().warm(MODE_TASK[get().mode]);
     })();
     return connecting;
+  },
+
+  async pullModel(name) {
+    if (get().pull && !get().pull!.error) return;
+    const ctrl = (pulling = new AbortController());
+    let sentAt = 0;
+    set({ pull: { model: name, received: 0, total: 0, finishing: false } });
+    try {
+      await pullModel(
+        name,
+        (p) => {
+          const now = Date.now();
+          const finishing = p.total > 0 && p.received >= p.total && !/^pulling/i.test(p.status);
+          if (now - sentAt < 200 && !finishing) return;
+          sentAt = now;
+          set({ pull: { model: name, received: p.received, total: p.total, finishing } });
+        },
+        { baseUrl: get().baseUrl, signal: ctrl.signal },
+      );
+      set({ pull: null });
+      await get().refresh({ quiet: true });
+      toast.success(`${name} is ready to use`);
+      void get().warm(MODE_TASK[get().mode]);
+    } catch (e) {
+      const stopped = isAbortError(e);
+      const text = e instanceof Error ? e.message : String(e);
+      if (stopped) set({ pull: null });
+      else set({ pull: { ...get().pull!, finishing: false, error: /no space|disk|enospc/i.test(text) ? 'There is not enough free disk space for this model.' : 'The download was interrupted. What you already have is kept.' } });
+      if (!stopped) console.warn('[ai] model download failed:', text);
+    }
+  },
+
+  cancelPull() {
+    pulling?.abort();
+    set({ pull: null });
   },
 
   async refreshLoaded() {

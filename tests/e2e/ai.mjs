@@ -82,7 +82,7 @@ await tid('ai-panel').waitFor();
 console.log('# offline guidance (default address, nothing listening)');
 await page.waitForSelector('[data-testid="ai-setup"]', { timeout: 8000 });
 check((await tid('ai-status').getAttribute('data-status')) === 'offline', 'status is offline');
-check((await tid('ai-setup').innerText()).includes('ollama serve'), 'setup shows ollama serve');
+check(/isn’t running/.test(await tid('ai-setup').innerText()) && (await page.getByRole('button', { name: 'Get Ollama' }).isVisible()), 'setup says what is wrong and offers Ollama');
 await shot('01-offline');
 
 console.log('# point at the mock server');

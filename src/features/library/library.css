@@ -2,7 +2,7 @@
   flex: 1;
   min-width: 0;
 }
-.k-lib {
+.k-mylib {
   display: flex;
   flex-direction: column;
   padding-bottom: 20px;
@@ -13,7 +13,7 @@
   gap: 6px;
   padding: 10px 10px 6px;
 }
-.k-lib__chips {
+.k-lib__minechips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -66,7 +66,7 @@
   font-size: var(--fs-sm);
   font-weight: 600;
 }
-.k-lib__title {
+.k-lib__minetitle {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -77,7 +77,7 @@
   border-top: 1px solid var(--border);
   margin-top: 4px;
 }
-.k-lib__title svg {
+.k-lib__minetitle svg {
   width: 14px;
   height: 14px;
   color: var(--accent-text);
@@ -95,7 +95,7 @@
   font-family: var(--font-mono);
   font-size: 10px;
 }
-.k-lib__loading {
+.k-lib__mineloading {
   padding: 16px;
   color: var(--text-3);
   text-align: center;
@@ -403,6 +403,11 @@
   background-image: linear-gradient(45deg, #ececf2 25%, transparent 25%, transparent 75%, #ececf2 75%), linear-gradient(45deg, #ececf2 25%, transparent 25%, transparent 75%, #ececf2 75%);
   background-size: 12px 12px;
   background-position: 0 0, 6px 6px;
+}
+/* light enough for dark text on transparent items, without glaring in the dark theme */
+:root[data-theme='dark'] .k-lprev--checker {
+  background-color: #d3d3dc;
+  background-image: linear-gradient(45deg, #c6c6d1 25%, transparent 25%, transparent 75%, #c6c6d1 75%), linear-gradient(45deg, #c6c6d1 25%, transparent 25%, transparent 75%, #c6c6d1 75%);
 }
 .k-lprev--checker img {
   max-width: 100%;

@@ -4,7 +4,7 @@
  * Large live previews, categories, search across everything, click or drag to add.
  */
 import { memo, useDeferredValue, useMemo, useState, type DragEvent, type ReactNode } from 'react';
-import { ArrowLeft, Search, X, LayoutTemplate, Component, Shapes, Zap, Upload, BookMarked, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Bell, BookMarked, Camera, ChevronRight, Component, Globe, Heart, LayoutTemplate, Leaf, Rocket, Search, Shapes, Sparkles, Star, Upload, X, Zap } from 'lucide-react';
 import { CATALOG, CATALOG_CATEGORIES, searchCatalog, type CatalogCategoryId, type CatalogItem } from '@/core/catalog';
 import { startDrag, endDrag } from '@/core/dnd';
 import { useUI, type LibraryView } from '@/core/store/uiStore';
@@ -12,8 +12,9 @@ import { useDoc } from '@/core/store/docStore';
 import { useLibrary } from '@/features/library/libraryStore';
 import { PRESETS, searchPresets } from '@/core/anim/presets';
 import { ItemPreview, measureItem } from '@/features/insert/ItemPreview';
-import { buildItem, dragChip, insertCatalogItem, iconSubtree, insertIcon } from '@/features/insert/InsertPanel';
-import { allIcons, type IconEntry } from '@/features/insert/iconSet';
+import { buildItem, dragChip, insertCatalogItem, iconSubtree, insertIcon } from '@/features/insert/insertItems';
+import { useIcons } from '@/features/insert/icons';
+import type { IconEntry } from '@/features/insert/iconSet';
 import { AssetsPanel } from '@/features/assets/AssetsPanel';
 import { LibraryPanel } from '@/features/library/LibraryPanel';
 import { PresetBrowser, PresetThumb } from '@/features/animation/PresetBrowser';
@@ -117,13 +118,20 @@ const IconCell = memo(function IconCell({ entry }: { entry: IconEntry }) {
   );
 });
 
+const Loading = () => (
+  <div className="k-lib__loading" role="status" aria-label="Loading icons">
+    <span className="k-spinner" />
+  </div>
+);
+
 function IconsView({ query }: { query: string }) {
   const [limit, setLimit] = useState(240);
+  const all = useIcons();
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const all = allIcons();
-    return q ? all.filter((i) => i.label.includes(q)) : all;
-  }, [query]);
+    return q ? (all ?? []).filter((i) => i.label.includes(q)) : (all ?? []);
+  }, [query, all]);
+  if (!all) return <Loading />;
   if (!list.length) return <EmptyState title="No icons found">Try a different word.</EmptyState>;
   return (
     <>
@@ -163,12 +171,13 @@ function HomeTile({ id, label, hint, icon, count, preview }: { id: Exclude<Libra
 function Home() {
   const assets = useDoc((s) => Object.keys(s.doc.assets).length);
   const mine = useLibrary((s) => s.items.length);
+  const icons = useIcons();
   const hero = CATALOG.find((i) => i.category === 'hero');
   const button = CATALOG.find((i) => i.id.includes('button')) ?? CATALOG[0];
   const counts: Partial<Record<string, number>> = {
     sections: CATALOG.filter((i) => SECTION_CATS.includes(i.category)).length,
     components: CATALOG.filter((i) => COMPONENT_CATS.includes(i.category)).length,
-    icons: allIcons().length,
+    icons: icons?.length,
     animations: PRESETS.length,
     uploads: assets,
     mine,
@@ -186,11 +195,9 @@ function Home() {
     ) : null,
     icons: (
       <div className="k-lib__iconpeek">
-        {allIcons()
-          .filter((i) => ['sparkles', 'heart', 'zap', 'camera', 'music', 'rocket', 'star', 'globe', 'bell', 'leaf'].includes(i.label))
-          .map((i) => (
-            <i.Comp key={i.name} size={22} strokeWidth={1.6} />
-          ))}
+        {[Bell, Camera, Globe, Heart, Leaf, Rocket, Sparkles, Star, Zap].map((C, i) => (
+          <C key={i} size={22} strokeWidth={1.6} />
+        ))}
       </div>
     ),
     animations: (
@@ -214,11 +221,13 @@ function Home() {
 
 function SearchResults({ query }: { query: string }) {
   const items = useMemo(() => searchCatalog(query).slice(0, 24), [query]);
+  const all = useIcons();
   const icons = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return allIcons().filter((i) => i.label.includes(q)).slice(0, 30);
-  }, [query]);
+    return (all ?? []).filter((i) => i.label.includes(q)).slice(0, 30);
+  }, [query, all]);
   const anims = useMemo(() => searchPresets(query).slice(0, 8), [query]);
+  if (!items.length && !anims.length && !all) return <Loading />;
   if (!items.length && !icons.length && !anims.length) return <EmptyState title="Nothing found">Try “hero”, “pricing”, “button”, “fade” or an icon name.</EmptyState>;
   return (
     <>

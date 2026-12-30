@@ -3,7 +3,6 @@
  * via html-to-image. Bundled fonts are embedded so snapshots use the real type.
  * All failures are silent (resolve to null).
  */
-import { toPng } from 'html-to-image';
 import { BUNDLED_FONTS, findBundledFont } from '@/core/fonts/designFonts';
 import type { KDocument } from '@/core/model/types';
 import { useDoc } from '@/core/store/docStore';
@@ -82,6 +81,7 @@ export async function captureElement(el: HTMLElement, opts: CaptureOptions): Pro
     const style: Partial<CSSStyleDeclaration> = opts.resetPlacement
       ? { position: 'relative', left: '0px', top: '0px', right: 'auto', bottom: 'auto', margin: '0px', rotate: 'none', transform: 'none' }
       : { transform: 'none' };
+    const { toPng } = await import('html-to-image');
     return await toPng(el, {
       width: w,
       height: opts.aspect ? Math.round(w / opts.aspect) : h,

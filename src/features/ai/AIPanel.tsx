@@ -5,12 +5,10 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { toast } from 'sonner';
 import {
   Check,
   ChevronDown,
   Component as ComponentIcon,
-  Copy,
   Cpu,
   Eye,
   History,
@@ -28,6 +26,8 @@ import {
   CircleAlert,
   Brain,
   RotateCcw,
+  Download,
+  Play,
 } from 'lucide-react';
 import { useUI } from '@/core/store/uiStore';
 import { useDoc } from '@/core/store/docStore';
@@ -63,13 +63,6 @@ const PLACEHOLDERS: Record<UiMode, string> = {
 function fmtElapsed(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
-}
-
-function copy(text: string) {
-  void navigator.clipboard?.writeText(text).then(
-    () => toast.success('Copied', { description: text }),
-    () => toast.error('Could not copy'),
-  );
 }
 
 // ─── Status ──────────────────────────────────────────────────────────────────
@@ -303,22 +296,51 @@ function ModelPicker() {
 }
 
 function PullSuggestions({ suggestions, compact }: { suggestions: ReturnType<typeof pullSuggestions>; compact?: boolean }) {
+  const busy = useAI((s) => !!s.pull && !s.pull.error);
   if (!suggestions.length) return null;
   return (
     <div className={clsx('k-ai-pull', compact && 'k-ai-pull--compact')}>
-      <span className="k-label">{compact ? 'No suitable model yet — install one:' : 'Recommended models to install'}</span>
-      {suggestions.slice(0, compact ? 2 : 4).map((s) => (
-        <div key={s.model} className="k-ai-cmd">
+      {compact && <span className="k-label">A better model for this computer:</span>}
+      {suggestions.slice(0, compact ? 1 : 3).map((s, i) => (
+        <div key={s.model} className="k-ai-pull__row">
           <div className="k-ai-cmd__text">
-            <code>ollama pull {s.model}</code>
-            <span className="k-ai-hint">{s.why} · {s.size}</span>
+            <strong>{s.model}</strong>
+            <span className="k-ai-hint">{s.why}</span>
           </div>
-          <IconButton label="Copy command" size="sm" onClick={() => copy(`ollama pull ${s.model}`)}>
-            <Copy />
-          </IconButton>
+          <Button size="sm" variant={i === 0 ? 'primary' : 'outline'} icon={<Download />} disabled={busy} onClick={() => void useAI.getState().pullModel(s.model)} data-testid="ai-pull">
+            {s.size}
+          </Button>
         </div>
       ))}
-      <span className="k-ai-hint">Newer models may exist — check ollama.com/library.</span>
+    </div>
+  );
+}
+
+/** The running (or interrupted) model download. */
+function PullProgressCard() {
+  const pull = useAI((s) => s.pull);
+  if (!pull) return null;
+  const pct = pull.total ? Math.min(100, Math.floor((pull.received / pull.total) * 100)) : 0;
+  return (
+    <div className="k-ai-pullcard" data-testid="ai-pull-progress">
+      <div className="k-ai-pullcard__top">
+        <strong>{pull.error ? `${pull.model} is not finished` : pull.finishing ? `Checking ${pull.model}…` : `Downloading ${pull.model}`}</strong>
+        {!pull.error && !!pull.total && <span className="k-ai-num">{pct}%</span>}
+      </div>
+      <div className="k-ai-pullcard__bar" role="progressbar" aria-label={`Downloading ${pull.model}`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} data-wait={!pull.total && !pull.error ? 'true' : undefined}>
+        <span style={{ width: `${pct}%` }} />
+      </div>
+      <div className="k-ai-pullcard__foot">
+        <span className="k-ai-hint">{pull.error ?? (pull.total ? `${formatBytes(pull.received) || '0 MB'} of ${formatBytes(pull.total)} · you can keep working` : 'Connecting…')}</span>
+        {pull.error && (
+          <Button size="sm" variant="primary" onClick={() => void useAI.getState().pullModel(pull.model)}>
+            Continue
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={() => useAI.getState().cancelPull()}>
+          {pull.error ? 'Dismiss' : 'Cancel'}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -332,61 +354,67 @@ function SetupGuide() {
   const baseUrl = useAI((s) => s.baseUrl);
   const refresh = useAI((s) => s.refresh);
   const starting = useAI((s) => s.starting);
+  const notInstalled = useAI((s) => s.notInstalled);
   const hardware = useAI((s) => s.hardware);
+  const pulling = useAI((s) => !!s.pull);
   if (starting || status === 'connected' || status === 'checking' || status === 'unknown') return null;
-  const empty = status === 'empty';
-  const suggestions = pullSuggestions(models, undefined, hardware);
-  const rec = suggestions[0]?.model ?? 'qwen3.5:9b';
+  if (status === 'empty') {
+    if (pulling) return null; // the progress card takes over
+    return (
+      <div className="k-ai-setup" data-testid="ai-setup">
+        <div className="k-ai-setup__head">
+          <Download />
+          <div>
+            <strong>Download a model to get started</strong>
+            <p>A model is the AI itself. It runs on your computer, so your designs never leave it.</p>
+          </div>
+        </div>
+        <PullSuggestions suggestions={pullSuggestions(models, undefined, hardware)} />
+        <Button size="sm" variant="ghost" icon={<RefreshCw />} onClick={() => void refresh()}>
+          Check again
+        </Button>
+      </div>
+    );
+  }
+  const ours = !!platform.localAi && isDefaultServer(baseUrl);
+  const offline = status === 'offline';
+  const title = !offline ? 'Can’t talk to Ollama' : ours && notInstalled ? 'Kinema’s AI needs Ollama' : 'Ollama isn’t running';
+  const text = !offline
+    ? err
+    : ours && notInstalled
+      ? 'Ollama is a free app that runs AI on your own computer. Install it, then come back here: Kinema connects by itself.'
+      : ours
+        ? 'Ollama is the free app that runs Kinema’s AI on your computer.'
+        : `Couldn’t reach ${baseUrl}. Start Ollama there, or change the address in the AI settings.`;
   return (
     <div className="k-ai-setup" data-testid="ai-setup">
       <div className="k-ai-setup__head">
         <CircleAlert />
         <div>
-          <strong>{empty ? 'No models installed yet' : status === 'offline' ? 'Ollama isn’t running' : 'Can’t talk to Ollama'}</strong>
-          <p>{empty ? 'Kinema’s AI runs 100% on your machine. Download a model to get started.' : `Kinema’s AI runs locally through Ollama. Couldn’t reach ${baseUrl}.`}</p>
+          <strong>{title}</strong>
+          <p>{text}</p>
         </div>
       </div>
-      <ol className="k-ai-steps-list">
-        {!empty && (
-          <li>
-            <span>Install Ollama</span>
-            <Button size="sm" variant="outline" icon={<ExternalLink />} onClick={() => void platform.files.openExternal('https://ollama.com/download')}>
-              ollama.com/download
-            </Button>
-          </li>
+      <div className="k-ai-setup__acts">
+        {ours && offline && !notInstalled && (
+          <Button size="sm" variant="primary" icon={<Play />} onClick={() => void useAI.getState().connect({ force: true })} data-testid="ai-start-ollama">
+            Start Ollama
+          </Button>
         )}
-        {!empty && (
-          <li>
-            <span>Start it</span>
-            {platform.localAi && isDefaultServer(baseUrl) && (
-              <Button size="sm" onClick={() => void useAI.getState().connect({ force: true })} data-testid="ai-start-ollama">
-                Start Ollama
-              </Button>
-            )}
-            <div className="k-ai-cmd">
-              <code>ollama serve</code>
-              <IconButton label="Copy" size="sm" onClick={() => copy('ollama serve')}><Copy /></IconButton>
-            </div>
-          </li>
+        {offline && (
+          <Button size="sm" variant={ours && notInstalled ? 'primary' : 'outline'} icon={<ExternalLink />} onClick={() => void platform.files.openExternal('https://ollama.com/download')}>
+            Get Ollama
+          </Button>
         )}
-        <li>
-          <span>Pull a model</span>
-          <div className="k-ai-cmd">
-            <code>ollama pull {rec}</code>
-            <IconButton label="Copy" size="sm" onClick={() => copy(`ollama pull ${rec}`)}><Copy /></IconButton>
-          </div>
-        </li>
-      </ol>
-      {empty && <PullSuggestions suggestions={suggestions.slice(1)} />}
-      {platform.kind === 'web' && !empty && (
+        <Button size="sm" variant="ghost" icon={<RefreshCw />} onClick={() => void useAI.getState().connect({ force: notInstalled })}>
+          Check again
+        </Button>
+      </div>
+      {platform.kind === 'web' && (
         <p className="k-ai-hint">
-          Running in a browser? Allow it with <code>OLLAMA_ORIGINS=*</code> before <code>ollama serve</code>. The desktop app doesn’t need this.
+          Running in a browser? Start it with <code>OLLAMA_ORIGINS=* ollama serve</code>. The desktop app doesn’t need this.
         </p>
       )}
-      {err && !empty && <p className="k-ai-hint k-ai-hint--err">{err}</p>}
-      <Button size="sm" icon={<RefreshCw />} onClick={() => void refresh()}>
-        Check again
-      </Button>
     </div>
   );
 }
@@ -656,7 +684,8 @@ export function AIPanel() {
   // auto-detect: mount, focus, every 30s while visible
   useEffect(() => {
     void useAI.getState().connect();
-    const onFocus = () => void refresh({ quiet: true });
+    // coming back from installing Ollama: look for it again
+    const onFocus = () => void (useAI.getState().notInstalled && useAI.getState().status === 'offline' ? useAI.getState().connect() : refresh({ quiet: true }));
     window.addEventListener('focus', onFocus);
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') void refresh({ quiet: true });
@@ -704,8 +733,9 @@ export function AIPanel() {
       </div>
 
       <SetupGuide />
+      <PullProgressCard />
 
-      {(status === 'connected' || status === 'empty') && (
+      {status === 'connected' && (
         <div className="k-ai-section">
           <ModelPicker />
         </div>

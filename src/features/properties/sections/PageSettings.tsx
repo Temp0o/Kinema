@@ -10,7 +10,7 @@ import { uid } from '@/core/model/factory';
 import { Button, IconButton, NumberField, Row, Section, TextInput } from '@/ui/primitives';
 import { ColorField } from '@/ui/color/ColorPicker';
 import { FontPicker, primaryFamily } from '../FontPicker';
-import { CodeEditor } from '../CodeEditor';
+import { CodeEditor } from '@/ui/LazyCode';
 import { LengthField, PropRow, SubHead } from '../controls';
 import { buildScope } from '../scope';
 import { FillEditor } from './Style';

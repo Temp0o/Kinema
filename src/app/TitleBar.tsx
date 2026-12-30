@@ -262,6 +262,7 @@ export function TitleBar() {
   const canRedo = useDoc((s) => s.future.length > 0);
   const theme = useUI((s) => s.theme);
   const playing = usePlayback((s) => s.playing);
+  const previewing = useUI((s) => s.previewOpen);
   const mac = platform.window?.platform === 'darwin';
 
   const appMenu: MenuEntry[] = [
@@ -300,9 +301,14 @@ export function TitleBar() {
       </div>
 
       <div className="k-titlebar__right k-no-drag">
-        <BreakpointSwitcher />
-        <ZoomMenu />
-        <span className="k-titlebar__sep" />
+        {/* Preview has its own device controls; these act on the canvas behind it */}
+        {!previewing && (
+          <>
+            <BreakpointSwitcher />
+            <ZoomMenu />
+            <span className="k-titlebar__sep" />
+          </>
+        )}
         <IconButton label="Undo" shortcut="Mod+Z" disabled={!canUndo} onClick={() => useDoc.getState().undo()} tooltipSide="bottom">
           <Undo2 />
         </IconButton>
@@ -310,11 +316,13 @@ export function TitleBar() {
           <Redo2 />
         </IconButton>
         <HistoryButton />
-        <Tooltip content={playing ? 'Stop animations' : 'Play page animations'} shortcut="Shift+Space" side="bottom">
-          <button className="k-titlebar__play" data-playing={playing ? 'true' : undefined} onClick={() => runCommand('anim.playAll')}>
-            {playing ? <Square /> : <Play />}
-          </button>
-        </Tooltip>
+        {!previewing && (
+          <Tooltip content={playing ? 'Stop animations' : 'Play page animations'} shortcut="Shift+Space" side="bottom">
+            <button className="k-titlebar__play" data-playing={playing ? 'true' : undefined} onClick={() => runCommand('anim.playAll')}>
+              {playing ? <Square /> : <Play />}
+            </button>
+          </Tooltip>
+        )}
         <AssistantButton />
         <Button variant="primary" icon={<Upload />} data-tour="export" onClick={() => useUI.getState().set({ exportOpen: true })}>
           Export

@@ -15,7 +15,7 @@ import { ColorField } from '@/ui/color/ColorPicker';
 import { htmlToPlain, plainToHtml, hasRichFormatting, extractSvgColors, replaceSvgColor, svgToCurrentColor } from '../lib/content';
 import { applyPatch, historyStep, readProp, setProp, type Scope } from '../scope';
 import { AlignGrid, PropRow } from '../controls';
-import { CodeEditor } from '../CodeEditor';
+import { CodeEditor } from '@/ui/LazyCode';
 import type { AlignPos } from '../lib/layout';
 
 const coalesce = (ids: string[], k: string) => ({ coalesceKey: `props:${ids.join(',')}:${k}` });

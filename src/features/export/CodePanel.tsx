@@ -9,7 +9,8 @@ import { useUI } from '@/core/store/uiStore';
 import { currentRootId } from '@/core/store/actions';
 import { Button, Segmented } from '@/ui/primitives';
 import { compileFragment, compileSiteText } from '@/core/export';
-import { CodeViewer, type CodeLang } from './CodeViewer';
+import { CodeViewer } from '@/ui/LazyCode';
+import type { CodeLang } from './CodeViewer';
 import { copyText, previewOptions } from './exportService';
 import './export.css';
 

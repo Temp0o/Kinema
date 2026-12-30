@@ -9,6 +9,8 @@
  * - Pasting plain text creates a text node, SVG markup an svg node, HTML markup
  *   goes through the HTML importer, image files through the asset importer.
  */
+import { createElement } from 'react';
+import { ClipboardPaste, Copy, Scissors } from 'lucide-react';
 import { toast } from 'sonner';
 import type { KAsset, KComponent, KDocument, KNode, NodeId } from '@/core/model/types';
 import { docApi } from '@/core/store/docStore';
@@ -463,9 +465,9 @@ export function installClipboard(): () => void {
   document.addEventListener('paste', onPaste);
   window.addEventListener('keydown', onKey, true);
   const unregister = registerCommands([
-    { id: 'edit.copy', title: 'Copy', group: 'Edit', shortcut: 'Mod+C', when: () => inEditor() && uiApi.state.selection.length > 0, run: () => void copySelection() },
-    { id: 'edit.cut', title: 'Cut', group: 'Edit', shortcut: 'Mod+X', when: () => inEditor() && uiApi.state.selection.length > 0, run: cutSelection },
-    { id: 'edit.paste', title: 'Paste', group: 'Edit', shortcut: 'Mod+V', when: () => inEditor() && !nativePaste, run: () => void pasteFromSystem() },
+    { id: 'edit.copy', title: 'Copy', group: 'Edit', icon: createElement(Copy), shortcut: 'Mod+C', when: () => inEditor() && uiApi.state.selection.length > 0, run: () => void copySelection() },
+    { id: 'edit.cut', title: 'Cut', group: 'Edit', icon: createElement(Scissors), shortcut: 'Mod+X', when: () => inEditor() && uiApi.state.selection.length > 0, run: cutSelection },
+    { id: 'edit.paste', title: 'Paste', group: 'Edit', icon: createElement(ClipboardPaste), shortcut: 'Mod+V', when: () => inEditor() && !nativePaste, run: () => void pasteFromSystem() },
   ]);
   return () => {
     document.removeEventListener('copy', onCopy);

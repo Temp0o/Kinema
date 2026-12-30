@@ -266,6 +266,39 @@ export async function preloadModel(name: string, opts: CallOpts & { keepAlive?: 
   if (!res.ok) throw errorFromBody(res.status, res.text, name);
 }
 
+export interface PullProgress {
+  /** Ollama's own wording, e.g. "verifying sha256 digest" */
+  status: string;
+  received: number;
+  total: number;
+}
+
+/** Download a model into Ollama. Calling it again after an interruption continues where it stopped. */
+export async function pullModel(name: string, onProgress: (p: PullProgress) => void, opts: CallOpts = {}): Promise<void> {
+  const base = opts.baseUrl ?? getOllamaBaseUrl();
+  const layers = new Map<string, { received: number; total: number }>();
+  let done = false;
+  let error: string | null = null;
+  const parser = createNdjsonParser<{ status?: string; digest?: string; total?: number; completed?: number; error?: string }>(
+    (c) => {
+      if (c.error) error = c.error;
+      if (c.status === 'success') done = true;
+      if (c.digest && c.total) layers.set(c.digest, { received: c.completed ?? layers.get(c.digest)?.received ?? 0, total: c.total });
+      let received = 0;
+      let total = 0;
+      for (const l of layers.values()) (received += l.received), (total += l.total);
+      onProgress({ status: c.status ?? '', received, total });
+    },
+    () => {},
+  );
+  // Verifying a large file is silent for minutes, so only a very long silence counts as stuck.
+  const res = await send(base, '/api/pull', { method: 'POST', body: { model: name } }, { firstByteMs: 60_000, idleMs: 600_000 }, opts.signal, (t) => parser.push(t));
+  parser.end();
+  if (!res.ok && !error) throw errorFromBody(res.status, res.text);
+  if (error) throw new OllamaBadResponseError(error);
+  if (!done) throw new OllamaBadResponseError('The download stopped before it was finished.');
+}
+
 /** Release a model from memory immediately. */
 export async function unloadModel(name: string, opts: CallOpts = {}): Promise<void> {
   const base = opts.baseUrl ?? getOllamaBaseUrl();

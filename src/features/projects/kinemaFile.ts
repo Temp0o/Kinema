@@ -2,7 +2,7 @@
  * `.kinema` project packages: a zip with `project.json`, `assets/*` and an
  * optional `thumbnail.png`. Importing assigns a new project id.
  */
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
 import { produce } from 'immer';
 import type { KDocument, ProjectFile } from '@/core/model/types';
 import { uid } from '@/core/model/factory';
@@ -26,7 +26,8 @@ export async function packProject(
   readAsset: (path: string) => Promise<Uint8Array | null>,
   thumbnail?: Uint8Array | null,
 ): Promise<Uint8Array> {
-  const zip = new JSZip();
+  const { default: Zip } = await import('jszip');
+  const zip = new Zip();
   zip.file('project.json', JSON.stringify(file));
   zip.file('kinema.json', JSON.stringify({ format: 'kinema-package', formatVersion: FORMAT_VERSION, exportedAt: Date.now() }));
   for (const a of Object.values(file.document.assets)) {
@@ -58,7 +59,8 @@ export async function unpackProject(data: Uint8Array): Promise<UnpackedProject> 
   let zip: JSZip;
   if (data.length > IMPORT_LIMITS.maxPackageBytes) throw new KinemaFileError('This file is too large to import.');
   try {
-    zip = await JSZip.loadAsync(data);
+    const { default: Zip } = await import('jszip');
+    zip = await Zip.loadAsync(data);
   } catch {
     throw new KinemaFileError('This file isn’t a Kinema project — it could not be opened as a .kinema package.');
   }

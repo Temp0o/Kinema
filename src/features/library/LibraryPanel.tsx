@@ -413,7 +413,7 @@ export function LibraryPanel() {
   const empty = loaded && items.length === 0;
 
   return (
-    <div className="k-lib">
+    <div className="k-mylib">
       <div className="k-lib__top">
         <TextInput wrapClassName="k-grow" icon={<Search />} value={query} placeholder="Search library" onChange={setQuery} aria-label="Search library" />
         <Dropdown
@@ -428,7 +428,7 @@ export function LibraryPanel() {
         <Dropdown align="end" items={moreMenu} trigger={<IconButton label="More library actions" noTooltip><MoreHorizontal /></IconButton>} />
       </div>
 
-      <div className="k-lib__chips" role="tablist" aria-label="Filter by kind">
+      <div className="k-lib__minechips" role="tablist" aria-label="Filter by kind">
         {KIND_FILTERS.map((k) => (
           <button key={k.id} role="tab" aria-selected={kind === k.id} className="k-chip" data-on={kind === k.id ? 'true' : undefined} onClick={() => setKind(k.id)}>
             {k.label}
@@ -531,13 +531,13 @@ export function LibraryPanel() {
         </Group>
       )}
 
-      <div className="k-lib__title">
+      <div className="k-lib__minetitle">
         <BookMarked />
         <span>My library</span>
         <span className="k-lgroup__count">{items.length}</span>
       </div>
 
-      {!loaded && <div className="k-lib__loading">Loading…</div>}
+      {!loaded && <div className="k-lib__mineloading">Loading…</div>}
 
       {empty && (
         <div className="k-lib__empty">

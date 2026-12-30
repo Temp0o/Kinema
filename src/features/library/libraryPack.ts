@@ -1,5 +1,5 @@
 /** `.kinemalib` packs: a zip with `library.json` ({ items, folders }). */
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
 import { toast } from 'sonner';
 import { platform } from '@/platform';
 import type { LibraryData, LibraryItem } from '@/core/model/types';
@@ -10,7 +10,8 @@ import { addItem, ensureLibraryLoaded, mergeIntoLibrary, normalizeLibrary, useLi
 export const PACK_EXT = 'kinemalib';
 
 export async function packLibrary(items: LibraryItem[], folders: string[]): Promise<Uint8Array> {
-  const zip = new JSZip();
+  const { default: Zip } = await import('jszip');
+  const zip = new Zip();
   const used = new Set(items.map((i) => i.folder).filter((f): f is string => !!f));
   zip.file('library.json', JSON.stringify({ format: 'kinema-library', formatVersion: 1, items, folders: folders.filter((f) => used.has(f)) }));
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
@@ -20,7 +21,8 @@ export async function unpackLibrary(data: Uint8Array): Promise<{ items: LibraryI
   let zip: JSZip;
   if (data.length > IMPORT_LIMITS.maxPackageBytes) throw new KinemaFileError('This file is too large to import.');
   try {
-    zip = await JSZip.loadAsync(data);
+    const { default: Zip } = await import('jszip');
+    zip = await Zip.loadAsync(data);
   } catch {
     throw new KinemaFileError('This file isn’t a Kinema library pack.');
   }

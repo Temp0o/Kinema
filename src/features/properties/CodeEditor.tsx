@@ -106,5 +106,5 @@ export function CodeEditor({ value, onChange, onSubmit, onBlur, language, minHei
     if (cur !== value) v.dispatch({ changes: { from: 0, to: cur.length, insert: value } });
   }, [value]);
 
-  return <div ref={host} className="k-code" onKeyDown={(e) => e.stopPropagation()} />;
+  return <div ref={host} className="k-codeedit" onKeyDown={(e) => e.stopPropagation()} />;
 }

@@ -25,7 +25,8 @@ import { useDoc } from '@/core/store/docStore';
 import { useUI } from '@/core/store/uiStore';
 import { Button, Dialog, Segmented, Select, Switch, Tooltip } from '@/ui/primitives';
 import { compileSite, compileSiteText, type CompileResult, type ExportOptions, type OutFile } from '@/core/export';
-import { CodeViewer, type CodeLang } from './CodeViewer';
+import { CodeViewer } from '@/ui/LazyCode';
+import type { CodeLang } from './CodeViewer';
 import { activePageId, copyText, openInBrowser, readers, saveResult, siteSlug, siteTitle, type ExportFormat } from './exportService';
 import './export.css';
 

@@ -722,14 +722,14 @@
   .k-titlebar {
     gap: 6px;
   }
-  .k-modes__item:not([aria-selected='true']) span {
-    display: none;
-  }
   .k-titlebar__sep {
     margin: 0 2px;
   }
 }
 @media (max-width: 1240px) {
+  .k-modes__item:not([aria-selected='true']) span {
+    display: none;
+  }
   .k-titlebar__status,
   .k-titlebar__play,
   .k-titlebar__right > .k-titlebar__sep {

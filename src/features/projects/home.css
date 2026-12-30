@@ -55,7 +55,10 @@
 .k-hero__glow {
   position: absolute;
   z-index: -1;
-  inset: -80px -200px auto -200px;
+  /* as wide as the window, so the glow never ends in a hard edge on large screens */
+  inset: -80px auto auto 50%;
+  width: 100vw;
+  transform: translateX(-50%);
   height: 420px;
   background:
     radial-gradient(40% 70% at 22% 20%, rgba(139, 108, 255, 0.26), transparent 70%),

@@ -219,27 +219,6 @@ export function HomeScreen() {
             </section>
           )}
 
-          <section className="k-home__section" aria-label="Start from template">
-            <div className="k-home__head">
-              <h2>Start from template</h2>
-              <p>Polished, responsive and animated — ready to make your own.</p>
-            </div>
-            <div className="k-tpls">
-              {TEMPLATES.filter((t) => t.id !== 'blank').map((t) => (
-                <button key={t.id} className="k-tpl" data-template={t.id} onClick={() => openNew(t.id)}>
-                  <TemplatePreview template={t} />
-                  <span className="k-tpl__meta">
-                    <span className="k-tpl__name">{t.name}</span>
-                    <span className="k-tpl__desc">{t.description}</span>
-                  </span>
-                  <span className="k-tpl__go">
-                    <ArrowRight />
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-
           {!firstRun && (
             <section className="k-home__section" aria-label="Recent projects">
               <div className="k-home__head k-home__head--row">
@@ -287,6 +266,27 @@ export function HomeScreen() {
               )}
             </section>
           )}
+
+          <section className="k-home__section" aria-label="Start from template">
+            <div className="k-home__head">
+              <h2>Start from template</h2>
+              <p>Polished, responsive and animated — ready to make your own.</p>
+            </div>
+            <div className="k-tpls">
+              {TEMPLATES.filter((t) => t.id !== 'blank').map((t) => (
+                <button key={t.id} className="k-tpl" data-template={t.id} onClick={() => openNew(t.id)}>
+                  <TemplatePreview template={t} />
+                  <span className="k-tpl__meta">
+                    <span className="k-tpl__name">{t.name}</span>
+                    <span className="k-tpl__desc">{t.description}</span>
+                  </span>
+                  <span className="k-tpl__go">
+                    <ArrowRight />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
 
           <footer className="k-home__foot">
             <span>Kinema</span>

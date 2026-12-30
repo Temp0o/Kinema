@@ -247,9 +247,9 @@
   border-color: var(--border-strong);
 }
 .k-lib__chip[data-on='true'] {
-  background: var(--text-0);
-  border-color: var(--text-0);
-  color: var(--bg-0);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent-text);
 }
 .k-lib__group + .k-lib__group {
   margin-top: 18px;
@@ -381,4 +381,9 @@
   .k-lib__tilebody {
     padding: 8px 10px;
   }
+}
+.k-lib__loading {
+  display: flex;
+  justify-content: center;
+  padding: 32px 0;
 }

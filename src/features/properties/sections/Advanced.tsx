@@ -6,7 +6,7 @@ import { setProps } from '@/core/store/actions';
 import { parseDeclarations, styleMapToCss } from '@/core/style/style';
 import { Button, IconButton, Section, TextInput } from '@/ui/primitives';
 import { Dropdown } from '@/ui/menu';
-import { CodeEditor } from '../CodeEditor';
+import { CodeEditor } from '@/ui/LazyCode';
 import { bpName, STATE_LABELS, SubHead } from '../controls';
 import { attrNameError } from '../lib/content';
 import type { Scope } from '../scope';

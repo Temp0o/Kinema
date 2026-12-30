@@ -53,6 +53,10 @@ body {
   outline: none;
   box-shadow: var(--ring);
 }
+/* The field around these inputs shows the focus itself; a second ring inside it looks broken. */
+.k-app :is(.k-input, .k-lib__search, .kl-search, .k-shortcuts__search, .k-cmdk__search) :is(input, textarea):focus-visible {
+  box-shadow: none;
+}
 
 .k-mono {
   font-family: var(--font-mono);
