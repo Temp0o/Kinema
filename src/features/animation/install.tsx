@@ -121,6 +121,11 @@ export function installAnimation() {
       if (s.route !== prev.route) usePlayback.getState().set({ presetBrowser: false, selectedAnimation: null, selectedKeyframe: null });
     }
     if (prev.bottomPanel === 'timeline' && s.bottomPanel !== 'timeline' && usePlayback.getState().paused) engine.stopAll();
+    // a held or running frame must not stay on the canvas once the timeline is gone
+    if ((prev.mode === 'animate' && s.mode !== 'animate') || (s.previewOpen && !prev.previewOpen)) {
+      engine.stopPreview();
+      engine.stopAll();
+    }
     if (s.selection !== prev.selection) reconcileSelection();
   });
 

@@ -111,7 +111,21 @@ export function FontPicker({
         <span className="k-input__icon">
           <Search />
         </span>
-        <input autoFocus value={q} placeholder="Search fonts" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+        <input
+          autoFocus
+          value={q}
+          placeholder="Search fonts"
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            // Enter takes the first match
+            if (e.key !== 'Enter' || !q || !filtered.length) return;
+            e.preventDefault();
+            onChange(filtered[0].value);
+            setOpen(false);
+            setQ('');
+          }}
+        />
       </label>
       <div className="k-fontpop__list" role="listbox" aria-label="Fonts">
         {groups.map((g) => {

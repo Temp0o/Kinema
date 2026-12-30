@@ -5,7 +5,6 @@
 import {
   forwardRef,
   useCallback,
-  useEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -14,6 +13,7 @@ import {
 } from 'react';
 import { Tooltip as RTooltip, Select as RSelect, ToggleGroup, Switch as RSwitch, Slider as RSlider, Dialog as RDialog, Popover as RPopover } from 'radix-ui';
 import clsx from 'clsx';
+import { fieldKeyDown, useDraft } from './fields';
 import { Check, ChevronDown, ChevronRight, X } from 'lucide-react';
 
 // ─── Kbd ────────────────────────────────────────────────────────────────────
@@ -159,39 +159,34 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   { value, onChange, onCommit, icon, suffix, wrapClassName, onKeyDown, onBlur, ...rest },
   ref,
 ) {
-  const [local, setLocal] = useState(value);
-  const focused = useRef(false);
-  useEffect(() => {
-    if (!focused.current) setLocal(value);
-  }, [value]);
+  const { draft, setDraft, take } = useDraft();
   return (
     <label className={clsx('k-input', wrapClassName)}>
       {icon && <span className="k-input__icon">{icon}</span>}
       <input
         ref={ref}
-        value={onCommit ? local : value}
+        value={onCommit ? draft ?? value : value}
         spellCheck={false}
-        onFocus={() => (focused.current = true)}
         onChange={(e) => {
-          setLocal(e.target.value);
+          if (onCommit) setDraft(e.target.value);
           onChange?.(e.target.value);
         }}
         onKeyDown={(e) => {
-          // typing stays in the field; app shortcuts (Ctrl/⌘/Alt combos) still reach the window
-          if (!(e.ctrlKey || e.metaKey || e.altKey)) e.stopPropagation();
+          // a field without onCommit (search, names in dialogs) keeps its native undo
+          fieldKeyDown(e, !onCommit || draft != null);
           if (e.key === 'Enter' && onCommit) {
-            onCommit(local);
+            onCommit(take() ?? value);
             (e.target as HTMLInputElement).blur();
           }
           if (e.key === 'Escape') {
-            setLocal(value);
+            take();
             (e.target as HTMLInputElement).blur();
           }
           onKeyDown?.(e);
         }}
         onBlur={(e) => {
-          focused.current = false;
-          if (onCommit && local !== value) onCommit(local);
+          const typed = take();
+          if (onCommit && typed != null && typed !== value) onCommit(typed);
           onBlur?.(e);
         }}
         {...rest}
@@ -220,31 +215,30 @@ export function TextArea({
   autoFocus?: boolean;
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
-  const [local, setLocal] = useState(value);
-  const focused = useRef(false);
-  useEffect(() => {
-    if (!focused.current) setLocal(value);
-  }, [value]);
+  const { draft, setDraft, take } = useDraft();
   return (
     <label className={clsx('k-input k-input--area', className)}>
       <textarea
         rows={rows}
-        value={local}
+        value={onCommit ? draft ?? value : value}
         placeholder={placeholder}
         autoFocus={autoFocus}
         spellCheck={false}
-        onFocus={() => (focused.current = true)}
         onChange={(e) => {
-          setLocal(e.target.value);
+          if (onCommit) setDraft(e.target.value);
           onChange?.(e.target.value);
         }}
         onKeyDown={(e) => {
-          e.stopPropagation();
+          fieldKeyDown(e, !onCommit || draft != null);
+          if (e.key === 'Escape' && onCommit) {
+            take();
+            (e.target as HTMLTextAreaElement).blur();
+          }
           onKeyDown?.(e);
         }}
         onBlur={() => {
-          focused.current = false;
-          if (onCommit && local !== value) onCommit(local);
+          const typed = take();
+          if (onCommit && typed != null && typed !== value) onCommit(typed);
         }}
       />
     </label>
@@ -271,6 +265,10 @@ export interface NumberFieldProps {
   mixed?: boolean;
   /** Called when the user types a non-numeric value (e.g. "auto", "50%"). */
   onRawCommit?: (raw: string) => void;
+  /** Arrows / scrub on a mixed field: move every layer from its own value. Without it they do nothing. */
+  onNudge?: (delta: number, opts: { final: boolean }) => void;
+  /** Where arrows / scrub start when the value is unset or "Auto" (default 0; null = leave it alone). */
+  emptyStart?: () => number | null;
 }
 
 function clamp(v: number, min?: number, max?: number) {
@@ -349,29 +347,37 @@ export function NumberField({
   disabled,
   mixed,
   onRawCommit,
+  onNudge,
+  emptyStart,
 }: NumberFieldProps) {
   const fmt = useCallback(
     (v: number | null) => (v == null ? '' : String(Math.round(v * 10 ** precision) / 10 ** precision)),
     [precision],
   );
-  const [text, setText] = useState(fmt(value));
-  const focused = useRef(false);
-  useEffect(() => {
-    if (!focused.current) setText(fmt(value));
-  }, [value, fmt]);
+  const { draft, setDraft, take } = useDraft();
+  const scrubbed = useRef(false);
 
   const commit = (raw: string) => {
     const n = evalMath(raw);
     if (n != null) onChange(clamp(n, min, max), { final: true });
     else if (raw.trim() && onRawCommit) onRawCommit(raw.trim());
-    else setText(fmt(value));
+  };
+
+  /** What arrows and scrubbing start from: typed text, else the value, else the unset start. */
+  const startValue = () => {
+    const typed = draft;
+    return (typed != null ? evalMath(typed) : null) ?? value ?? (emptyStart ? emptyStart() : 0);
   };
 
   const onScrubStart = (e: React.PointerEvent) => {
     if (disabled || e.button !== 0) return;
     e.preventDefault();
+    scrubbed.current = false;
+    if (mixed && !onNudge) return;
     const startX = e.clientX;
-    const start = value ?? 0;
+    // a mixed scrub accumulates a delta that each layer applies to its own value
+    const start = mixed ? 0 : startValue();
+    if (start == null) return;
     let last = start;
     let moved = false;
     const el = e.currentTarget as HTMLElement;
@@ -379,19 +385,24 @@ export function NumberField({
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       if (!moved && Math.abs(dx) < 2) return;
-      moved = true;
+      moved = scrubbed.current = true;
+      take(); // scrubbing replaces whatever was typed
       const mult = ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1;
-      const next = clamp(Math.round((start + dx * step * mult) / (step * (ev.altKey ? 0.1 : 1))) * (step * (ev.altKey ? 0.1 : 1)), min, max);
+      const raw = Math.round((start + dx * step * mult) / (step * (ev.altKey ? 0.1 : 1))) * (step * (ev.altKey ? 0.1 : 1));
+      const next = mixed ? raw : clamp(raw, min, max);
       if (next !== last) {
+        if (mixed) onNudge?.(next - last, { final: false });
+        else onChange(next, { final: false });
         last = next;
-        onChange(next, { final: false });
       }
     };
     const up = () => {
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
-      if (moved) onChange(last, { final: true });
+      if (!moved) return;
+      if (mixed) onNudge?.(0, { final: true });
+      else onChange(last, { final: true });
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -401,40 +412,48 @@ export function NumberField({
   return (
     <label className={clsx('k-input k-num', className)} data-mixed={mixed ? 'true' : undefined} style={label ? undefined : { paddingLeft: 8 }}>
       {label != null && (
-        <span className="k-num__label" title={labelTitle} onPointerDown={onScrubStart}>
+        <span
+          className="k-num__label"
+          title={labelTitle}
+          onPointerDown={onScrubStart}
+          // releasing a scrub must not focus the input (a plain click still does)
+          onClick={(e) => scrubbed.current && e.preventDefault()}
+        >
           {label}
         </span>
       )}
       <input
-        value={mixed ? '' : text}
+        value={draft ?? (mixed ? '' : fmt(value))}
         placeholder={mixed ? 'Mixed' : placeholder}
         disabled={disabled}
         inputMode="decimal"
         spellCheck={false}
-        onFocus={(e) => {
-          focused.current = true;
-          e.target.select();
-        }}
-        onChange={(e) => setText(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
-          e.stopPropagation();
+          fieldKeyDown(e, draft != null && (mixed || draft !== fmt(value)));
           if (e.key === 'Enter') {
-            commit(text);
             (e.target as HTMLInputElement).blur();
           } else if (e.key === 'Escape') {
-            setText(fmt(value));
+            take();
             (e.target as HTMLInputElement).blur();
           } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
             const delta = (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1);
-            const next = clamp((value ?? 0) + delta, min, max);
-            setText(fmt(next));
-            onChange(next, { final: true });
+            if (mixed) {
+              take();
+              onNudge?.(delta, { final: true });
+              return;
+            }
+            const start = startValue();
+            if (start == null) return;
+            take();
+            onChange(clamp(start + delta, min, max), { final: true });
           }
         }}
         onBlur={() => {
-          focused.current = false;
-          if (text !== fmt(value)) commit(text);
+          const typed = take();
+          if (typed != null && (mixed || typed !== fmt(value))) commit(typed);
         }}
       />
       {suffix && <span className="k-input__suffix">{suffix}</span>}
@@ -636,7 +655,8 @@ export function Popover({
           sideOffset={6}
           collisionPadding={10}
           style={width ? { width } : undefined}
-          onKeyDown={(e) => e.stopPropagation()}
+          // app shortcuts (undo included) keep working while a popover is open
+          onKeyDown={(e) => !(e.ctrlKey || e.metaKey || e.altKey) && e.stopPropagation()}
         >
           {children}
         </RPopover.Content>

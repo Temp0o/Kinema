@@ -283,3 +283,12 @@ export function isFlexOrGrid(style: StyleMap | undefined): boolean {
   const d = style?.display ?? '';
   return d.includes('flex') || d.includes('grid');
 }
+
+/**
+ * Whether the browser accepts `value` for `prop`. Used on typed input only (stored
+ * documents are never rewritten); var(), calc(), clamp() and keywords all pass.
+ */
+export function isValidCssValue(prop: string, value: string): boolean {
+  if (typeof CSS === 'undefined' || !CSS.supports) return true;
+  return CSS.supports(prop, value.replace(/\s*!important\s*$/i, ''));
+}

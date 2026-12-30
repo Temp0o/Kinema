@@ -274,8 +274,10 @@ let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function installAutosave() {
   const unsub = useDoc.subscribe((s, prev) => {
-    if (s.revision === prev.revision || !current) return;
-    if (s.tx) return; // wait for transaction (drag) to finish
+    if (!current || s.tx) return; // wait for transaction (drag) to finish
+    // committing a transaction does not move `revision`, so its end counts as a change too
+    if (s.revision === prev.revision && s.savedRevision === prev.savedRevision && !prev.tx) return;
+    if (s.revision === s.savedRevision) return;
     if (autosaveTimer) clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(() => {
       autosaveTimer = null;

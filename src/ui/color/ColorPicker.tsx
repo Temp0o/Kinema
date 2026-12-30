@@ -32,6 +32,8 @@ import {
 } from './colorUtils';
 import { pushRecentColor, useRecentColors } from './recent';
 import { relPos, startDrag } from './drag';
+import { fieldKeyDown, useDraft } from '../fields';
+import { toast } from 'sonner';
 import { colord } from 'colord';
 import './color.css';
 
@@ -313,40 +315,28 @@ export function ColorPicker({ value, onChange, swatches = true, alpha = true }: 
 }
 
 function HexInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
-  const [text, setText] = useState(value);
-  const focused = useRef(false);
-  const cancelled = useRef(false);
-  useEffect(() => {
-    if (!focused.current) setText(value);
-  }, [value]);
+  const { draft, setDraft, take } = useDraft();
+  const differs = (t: string) => t.replace(/^#/, '').toLowerCase() !== value.replace(/^#/, '').toLowerCase();
   return (
     <label className="k-input k-cp__hex">
       <span className="k-input__suffix">#</span>
       <input
-        value={text.replace(/^#/, '')}
+        value={(draft ?? value).replace(/^#/, '')}
         spellCheck={false}
         aria-label="Hex color"
-        onFocus={(e) => {
-          focused.current = true;
-          e.target.select();
-        }}
-        onChange={(e) => setText(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
-          e.stopPropagation();
+          fieldKeyDown(e, draft != null && differs(draft));
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
           if (e.key === 'Escape') {
-            setText(value);
-            cancelled.current = true;
+            take();
             (e.target as HTMLInputElement).blur();
           }
         }}
         onBlur={() => {
-          focused.current = false;
-          if (cancelled.current) {
-            cancelled.current = false;
-            return;
-          }
-          if (text.replace(/^#/, '').toLowerCase() !== value.replace(/^#/, '').toLowerCase()) onCommit(text.trim());
+          const typed = take();
+          if (typed != null && differs(typed)) onCommit(typed.trim());
         }}
       />
     </label>
@@ -410,24 +400,17 @@ export function ColorField({
   const tokens = useTokens();
   const tok = tokenNameOf(value);
   const display = mixed ? '' : tok ?? value ?? '';
-  const [text, setText] = useState(display);
+  const { draft, setDraft, take } = useDraft();
   const [open, setOpen] = useState(false);
-  const focused = useRef(false);
-  const cancelled = useRef(false);
-  useEffect(() => {
-    if (!focused.current) setText(display);
-  }, [display]);
 
   const commit = (raw: string) => {
     const t = raw.trim();
     if (t === display) return;
-    if (!t) {
-      if (onClear) onClear();
-      else setText(display);
-      return;
-    }
+    if (!t) return onClear?.();
     const asTok = tokens.find((x) => x.name === t || `--k-${x.name}` === t || tokenVar(x.name) === t);
     if (asTok) return onChange(tokenVar(asTok.name), { final: true });
+    const ref = tokenNameOf(t);
+    if (ref && !t.includes(',') && !tokens.some((x) => x.name === ref)) toast.warning(`There is no color token named “${ref}”, so this color shows as transparent`);
     if (isColorValue(t)) {
       const c = /^[0-9a-f]{3,8}$/i.test(t) ? `#${t}` : t;
       onChange(c, { final: true });
@@ -435,7 +418,6 @@ export function ColorField({
       return;
     }
     if (/^[0-9a-f]{3,8}$/i.test(t) && toColord(`#${t}`)) return onChange(`#${t}`, { final: true });
-    setText(display);
   };
 
   const resolved = tok ? toColord(value, tokens) : null;
@@ -466,32 +448,24 @@ export function ColorField({
         </Tooltip>
       )}
       <input
-        value={text}
+        value={draft ?? display}
         placeholder={mixed ? 'Mixed' : placeholder}
         disabled={disabled}
         spellCheck={false}
         aria-label={ariaLabel ?? 'Color value'}
-        onFocus={(e) => {
-          focused.current = true;
-          e.target.select();
-        }}
-        onChange={(e) => setText(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
-          e.stopPropagation();
+          fieldKeyDown(e, draft != null && draft !== display);
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
           if (e.key === 'Escape') {
-            setText(display);
-            cancelled.current = true;
+            take();
             (e.target as HTMLInputElement).blur();
           }
         }}
         onBlur={() => {
-          focused.current = false;
-          if (cancelled.current) {
-            cancelled.current = false;
-            return;
-          }
-          commit(text);
+          const typed = take();
+          if (typed != null) commit(typed);
         }}
       />
       {onClear && !!value && !mixed && !disabled && (

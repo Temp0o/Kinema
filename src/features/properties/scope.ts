@@ -11,7 +11,8 @@
 import type { Breakpoint, BreakpointId, InteractionState, KNode, NodeId, StyleMap } from '@/core/model/types';
 import { docApi, useDoc } from '@/core/store/docStore';
 import { resetBreakpointOverrides, setStateStyle, setStyles } from '@/core/store/actions';
-import { breakpointChain, resolveStyles, styleSource } from '@/core/style/style';
+import { breakpointChain, isValidCssValue, resolveStyles, styleSource } from '@/core/style/style';
+import { toast } from 'sonner';
 import { BG_PROPS } from './lib/background';
 import { BORDER_PROPS } from './lib/box';
 
@@ -216,6 +217,35 @@ export function applyPatch(scope: Scope, patch: Patch | ((map: StyleMap, node: K
 
 export function setProp(scope: Scope, prop: string, value: string | null, opts?: EditOpts) {
   applyPatch(scope, { [prop]: value }, opts);
+}
+
+/** `setProp` for text the user typed: values the browser would ignore are refused, with a message. */
+export function setTypedProp(scope: Scope, prop: string, raw: string) {
+  if (!isValidCssValue(prop, raw)) return void toast.error(`“${raw}” is not a valid ${prop} value`);
+  setProp(scope, prop, raw);
+}
+
+/**
+ * Move every layer from its own value (arrows / scrub on a "Mixed" field).
+ * A zero delta writes nothing and only ends the scrub gesture.
+ */
+export function nudge(scope: Scope, delta: number, final: boolean, label: string, fn: (map: StyleMap, node: KNode) => Patch | null) {
+  if (delta) applyPatch(scope, fn, { final, label });
+  else if (final) endGesture();
+}
+
+/** The rendered number behind an unset or keyword length, so arrows can start from it. */
+export function computedLength(id: NodeId, prop: string): number | null {
+  const el = nodeEl(id);
+  if (!el) return null;
+  const cs = getComputedStyle(el);
+  const v = cs.getPropertyValue(prop);
+  if (prop === 'line-height') return v === 'normal' ? 1.2 : Math.round((parseFloat(v) / parseFloat(cs.fontSize)) * 100) / 100;
+  const n = parseFloat(v);
+  if (Number.isFinite(n)) return n;
+  if (prop.endsWith('width')) return el.offsetWidth;
+  if (prop.endsWith('height')) return el.offsetHeight;
+  return 0;
 }
 
 /** Remove the current breakpoint override / state value of props. At base: clear them. */

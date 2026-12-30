@@ -3,13 +3,13 @@ import { ArrowDown, ArrowRight, ChevronsUpDown, Columns3, Link2, Link2Off, Minus
 import type { KNode, StyleMap } from '@/core/model/types';
 import { docApi, useDoc } from '@/core/store/docStore';
 import { setStyles } from '@/core/store/actions';
-import { parseRotate } from '@/core/style/style';
+import { isValidCssValue, parseRotate } from '@/core/style/style';
 import { IconButton, NumberField, Row, Section, Segmented, Select, Slider, Switch, TextInput, Tooltip } from '@/ui/primitives';
 import { LayoutModeSwitch } from '@/features/layout/layoutUi';
 import { ALIGN_ACTIONS, DISTRIBUTE_ACTIONS, alignSelection, distributeSelection } from '@/features/arrange/arrange';
 import { fmtNum } from '@/ui/color/cssValue';
 import { AlignGrid, LengthField, PropRow, ScrubValue, SizeField } from '../controls';
-import { applyPatch, historyStep, measureInParent, offValue, readDerived, readProp, setProp, type Scope } from '../scope';
+import { applyPatch, historyStep, measureInParent, nudge, offValue, readDerived, readProp, setProp, setTypedProp, type Scope } from '../scope';
 import { countTracks, flexToGrid, gridToFlex, normAlign, readPlaceItems, setTrackCount, alignToCss, type AlignPos } from '../lib/layout';
 import { boxPatch, collapseBox, readBox, SIDES, type Quad } from '../lib/box';
 import { CONTAINER_TYPES } from '@/core/model/factory';
@@ -127,6 +127,7 @@ export function LayoutSection({ scope }: { scope: Scope }) {
           suffix="°"
           precision={1}
           onChange={(n, o) => setProp(scope, 'rotate', n ? `${fmtNum(n, 1)}deg` : offValue(scope, '0deg'), { final: o.final })}
+          onNudge={(d, o) => nudge(scope, d, o.final, 'Change rotate', (m) => ({ rotate: `${fmtNum(parseRotate(m.rotate) + d, 1)}deg` }))}
         />
       </PropRow>
       <PropRow scope={scope} props={['opacity']} label="Opacity">
@@ -155,12 +156,16 @@ export function LayoutSection({ scope }: { scope: Scope }) {
   );
 }
 
+export function nudgeOpacity(scope: Scope, delta: number, final: boolean) {
+  nudge(scope, delta, final, 'Change opacity', (m) => ({ opacity: fmtNum(Math.min(1, Math.max(0, (m.opacity == null ? 1 : parseFloat(m.opacity)) + delta / 100)), 3) }));
+}
+
 export function OpacityControl({ scope, value }: { scope: Scope; value: number | null }) {
   const write = (n: number, final: boolean) => setProp(scope, 'opacity', n >= 100 ? offValue(scope, '1') : fmtNum(n / 100, 3), { final, label: 'Change opacity' });
   return (
     <div className="k-dp-slider">
       <Slider value={value ?? 100} min={0} max={100} onChange={(n, o) => write(n, o.final)} ariaLabel="Opacity" />
-      <NumberField value={value} mixed={value == null} min={0} max={100} precision={0} suffix="%" onChange={(n, o) => write(n, o.final)} />
+      <NumberField value={value} mixed={value == null} min={0} max={100} precision={0} suffix="%" onChange={(n, o) => write(n, o.final)} onNudge={(d, o) => nudgeOpacity(scope, d, o.final)} />
     </div>
   );
 }
@@ -241,7 +246,7 @@ function GapFields({ scope }: { scope: Scope }) {
     <PropRow scope={scope} props={['gap', 'row-gap', 'column-gap']} label="Gap">
       <div className="k-dp-gap">
         {linked ? (
-          <NumberField label="⇔" labelTitle="Gap" value={gap.mixed ? null : num(gap.value.r)} mixed={gap.mixed} min={0} onChange={(n, o) => write(n, n, o.final)} />
+          <NumberField label="⇔" labelTitle="Gap" value={gap.mixed ? null : num(gap.value.r)} mixed={gap.mixed} min={0} onChange={(n, o) => write(n, n, o.final)} onNudge={(d, o) => nudge(scope, d, o.final, 'Change gap', (m) => ({ gap: `${fmtNum(Math.max(0, (parseFloat(m.gap ?? '') || 0) + d))}px`, 'row-gap': null, 'column-gap': null }))} />
         ) : (
           <div className="k-grid2">
             <NumberField label="R" labelTitle="Row gap" value={num(gap.value.r)} min={0} onChange={(n, o) => write(n, num(gap.value.c), o.final)} />
@@ -461,7 +466,19 @@ export function SpacingSection({ scope }: { scope: Scope }) {
       min={prop === 'padding' ? 0 : undefined}
       ariaLabel={`${prop} ${SIDES[i]}`}
       onChange={(n, final) => writeSide(prop, i, n === 0 ? '0' : `${fmtNum(n)}px`, final)}
-      onRaw={(raw) => writeSide(prop, i, raw === 'auto' || /^-?\d/.test(raw) ? (/^-?\d*\.?\d+$/.test(raw) ? `${raw}px` : raw) : raw, true)}
+      onRaw={(raw) => {
+        const value = /^-?\d*\.?\d+$/.test(raw) ? `${raw}px` : raw;
+        if (!isValidCssValue(`${prop}-${SIDES[i]}`, value)) return setTypedProp(scope, `${prop}-${SIDES[i]}`, value);
+        writeSide(prop, i, value, true);
+      }}
+      onNudge={(d, final) =>
+        nudge(scope, d, final, `Change ${prop}`, (m) => {
+          const q = [...readBox(m, prop)] as Quad;
+          const n = (parseFloat(q[i]) || 0) + d;
+          q[i] = `${fmtNum(prop === 'padding' ? Math.max(0, n) : n)}px`;
+          return boxPatch(prop, q.map((v) => v || (prop === 'padding' || q.some(Boolean) ? '0' : '')) as Quad);
+        })
+      }
     />
   );
 

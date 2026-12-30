@@ -13,7 +13,7 @@ import { Button, EmptyState, IconButton, Slider, Tooltip } from '@/ui/primitives
 import { animIterations, buildTicks, contentDuration, formatMs, formatTime, isInfiniteAnim, snapOffset, snapTime } from '@/core/anim/timeline';
 import { usePlayback } from './playbackStore';
 import { animTargets, elementsForNode, pause, resume, scrub, stopAll } from './engine';
-import { addKeyframeAt, removeKeyframe, selectAnimation } from './animActions';
+import { addKeyframeAt, deleteAnimation, removeKeyframe, selectAnimation } from './animActions';
 import { channelDef, NodeIcon, sortChannelKeys, triggerMeta } from './meta';
 import { useAnimatedNodes } from './hooks';
 import { openPresetBrowser } from './install';
@@ -106,6 +106,14 @@ function Transport({ zoom, setZoom, onFit, total }: { zoom: number; setZoom: (z:
       </IconButton>
       <span className="k-tl__sep" />
       <TimeReadout total={total} />
+      {paused && !playing && (
+        <span className="k-tl__held" data-testid="tl-held">
+          Canvas shows this moment
+          <button type="button" onClick={() => stopAll()}>
+            Reset
+          </button>
+        </span>
+      )}
       <span style={{ flex: 1 }} />
       <span className="k-tl__zoom-label">{formatMs(Math.round(100 / zoom))}/100px</span>
       <div className="k-tl__zoom">
@@ -465,14 +473,17 @@ export function TimelinePanel() {
 
   const fit = () => setZoom((viewW - LABEL_W - 40) / Math.max(500, total));
 
+  /** Delete means "this animation" only when the last click in the timeline was on its bar. */
+  const onBar = useRef(false);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).closest('input, textarea')) return;
     if (e.key === 'Delete' || e.key === 'Backspace') {
-      const k = usePlayback.getState().selectedKeyframe;
-      if (!k) return;
+      const { selectedKeyframe: k, selectedAnimation: a } = usePlayback.getState();
+      if (!k && !(onBar.current && a)) return;
       e.preventDefault();
       e.stopPropagation();
-      removeKeyframe(k.nodeId, k.animId, k.keyframeId);
+      if (k) removeKeyframe(k.nodeId, k.animId, k.keyframeId);
+      else if (a) deleteAnimation(a.nodeId, a.animId);
     } else if (e.key === ' ' && !e.shiftKey) {
       e.preventDefault();
       if (usePlayback.getState().playing) pause();
@@ -486,7 +497,11 @@ export function TimelinePanel() {
       ref={root}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      onPointerDownCapture={(e) => !(e.target as HTMLElement).closest('input, [role="slider"]') && root.current?.focus({ preventScroll: true })}
+      onPointerDownCapture={(e) => {
+        const target = e.target as HTMLElement;
+        onBar.current = !!target.closest('.k-tl__bar');
+        if (!target.closest('input, [role="slider"]')) root.current?.focus({ preventScroll: true });
+      }}
       data-testid="timeline"
     >
       <Transport zoom={zoom} setZoom={setZoom} onFit={fit} total={total} />

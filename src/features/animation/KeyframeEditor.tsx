@@ -36,7 +36,8 @@ function ColorValue({ value, onChange }: { value: string; onChange: (v: string, 
   return (
     <div className="k-anim-color">
       <label className="k-anim-swatch" style={{ background: value }} title="Pick color">
-        <input type="color" value={hex} onChange={(e) => onChange(e.target.value, false)} onBlur={(e) => onChange(e.target.value, true)} />
+        {/* the native picker has no alpha: keep the current one, and write only when a colour is picked */}
+        <input type="color" value={hex} onChange={(e) => onChange(c.alpha() < 1 ? colord(e.target.value).alpha(c.alpha()).toRgbString() : e.target.value, false)} />
       </label>
       <TextInput value={value} onCommit={(v) => v.trim() && onChange(v.trim(), true)} wrapClassName="k-anim-grow" />
     </div>
@@ -147,7 +148,8 @@ export function KeyframeEditor({ nodeId, anim }: { nodeId: NodeId; anim: KAnimat
       )}
 
       {kf && (
-        <div className="k-anim-kf" data-testid="kf-editor">
+        // keyed: text typed for one keyframe must never commit to another
+        <div key={kf.id} className="k-anim-kf" data-testid="kf-editor">
           <div className="k-grid2">
             <NumberField
               label="At"

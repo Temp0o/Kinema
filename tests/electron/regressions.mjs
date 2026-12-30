@@ -46,13 +46,17 @@ let stacked = true;
 for (let i = 1; i < secs.length; i++) if (secs[i].top < secs[i - 1].top + secs[i - 1].h - 2) stacked = false;
 check('template sections are free-positioned without overlapping', allAbs && stacked && secs.length > 5, `(${secs.length} sections)`);
 // responsive positions survive: mobile breakpoint has its own tops
-await w.locator('.k-titlebar__center button').nth(2).click();
+const frameWidth = () => w.evaluate(() => document.querySelector('.kc-root [data-kroot]').offsetWidth);
+const desktopWidth = await frameWidth();
+await w.getByRole('radio', { name: 'Mobile' }).first().click();
 await w.waitForTimeout(700);
+const mobileWidth = await frameWidth();
+check('the canvas is at the mobile breakpoint', mobileWidth < 500 && mobileWidth < desktopWidth, `(${desktopWidth}px → ${mobileWidth}px)`);
 const mob = await topLevel();
 let mobStacked = true;
 for (let i = 1; i < mob.length; i++) if (mob[i].top < mob[i - 1].top + mob[i - 1].h - 2) mobStacked = false;
 check('Free template stays stacked at the mobile breakpoint', mobStacked, `(first tops ${mob.slice(0, 3).map((x) => x.top)})`);
-await w.locator('.k-titlebar__center button').nth(0).click();
+await w.getByRole('radio', { name: 'Desktop' }).first().click();
 await w.waitForTimeout(500);
 // switch page to Flow and back (toolbar), layout must be preserved
 await w.locator('.k-toolbar__placement button', { hasText: 'Flow' }).click();
