@@ -14,7 +14,7 @@ const launch = async (data) => {
   const t0 = Date.now();
   const app = await electron.launch({
     executablePath: require('electron'),
-    args: ['.', '--no-sandbox', '--disable-gpu', '--js-flags=--expose-gc', `--user-data-dir=${path.join(tmp, 'profile')}`],
+    args: ['.', '--no-sandbox', '--disable-gpu', `--user-data-dir=${path.join(tmp, 'profile')}`],
     env: { ...process.env, KINEMA_DATA_DIR: path.join(tmp, data), KINEMA_NO_TOUR: '1', VITE_DEV_SERVER_URL: '' },
   });
   const win = await app.firstWindow();
@@ -39,8 +39,11 @@ const { app, win } = await launch('data');
 await win.setViewportSize({ width: 1440, height: 900 }).catch(() => {});
 const cdp = await win.context().newCDPSession(win);
 const heap = async () => {
-  await win.evaluate(() => globalThis.gc?.());
-  await win.evaluate(() => globalThis.gc?.());
+  // collect twice, including detached DOM: gc() alone leaves listeners that look like a leak
+  for (let i = 0; i < 2; i++) {
+    await cdp.send('HeapProfiler.collectGarbage');
+    await win.waitForTimeout(100);
+  }
   const { metrics } = await cdp.send('Performance.getMetrics');
   const g = (n) => metrics.find((m) => m.name === n)?.value ?? 0;
   return { mb: r1(g('JSHeapUsedSize') / 1e6), nodes: g('Nodes'), listeners: g('JSEventListeners') };
